@@ -130,3 +130,19 @@ Before deploying:
 7. Run `npm run seed` only when the production database should receive demo data.
 
 No credentials or local `.env` files are stored in Git.
+
+### GitHub Pages frontend with a Render API
+
+The React frontend can instead be hosted on GitHub Pages while the Express API
+remains on Render:
+
+1. Deploy only `annapurna-api` from `render.yaml` on Render.
+2. In GitHub, open **Settings → Pages** and set the source to **GitHub Actions**.
+3. Under **Settings → Secrets and variables → Actions → Variables**, add
+   `VITE_API_URL` with the full Render API URL, ending in `/api`.
+4. Set the Render API's `CLIENT_ORIGIN` to `https://from-kunal.github.io`.
+5. Run the **Deploy frontend to GitHub Pages** workflow, or push a commit to
+   `main` after adding the variable.
+
+The site URL is `https://from-kunal.github.io/Annapurna/`. GitHub Pages hosts
+only the frontend; the API and MongoDB must remain on a backend/database host.
