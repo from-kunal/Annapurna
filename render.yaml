@@ -22,7 +22,6 @@ services:
   - type: web
     name: annapurna-client
     runtime: static
-    plan: free
     rootDir: .
     buildCommand: npm install && npm run build --workspace=src/client
     staticPublishPath: src/client/dist
