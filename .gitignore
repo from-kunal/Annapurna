@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-ssr
+.env
+server/.env
+*.local
+.DS_Store
+npm-debug.log*
+src/server/.env

@@ -1,0 +1,23 @@
+{
+  "name": "annapurna",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Annapurna — surplus food rescue bridge for Dhangadhi, Sudurpashchim, Nepal",
+  "type": "module",
+  "workspaces": [
+    "src/client",
+    "src/server"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=src/client",
+    "dev:server": "npm run dev --workspace=src/server",
+    "start": "npm run start --workspace=src/server",
+    "seed": "npm run seed --workspace=src/server",
+    "build": "npm run build --workspace=src/client",
+    "preview": "npm run preview --workspace=src/client",
+    "test:mock": "npm run test:mock --workspace=src/client",
+    "test:api": "npm run test:api --workspace=src/client",
+    "mock:init": "npm run mock:init --workspace=src/client",
+    "setup": "npm install"
+  }
+}

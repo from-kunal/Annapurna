@@ -1,0 +1,23 @@
+{
+  "name": "annapurna-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Annapurna API — Express + MongoDB implementation of API.md",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "seed": "node seed.js"
+  },
+  "keywords": ["annapurna", "surplus-food", "nepal"],
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.5.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.15.1"
+  }
+}
