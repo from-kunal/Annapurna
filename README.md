@@ -112,3 +112,21 @@ React 19 · Vite 6 · Redux Toolkit · React Router 7 · Tailwind CSS 4 ·
 Chart.js 4 · axios · MSW 2
 
 Backend: Node · Express · MongoDB · Mongoose · JWT · bcrypt
+
+---
+
+## Deployment readiness
+
+`render.yaml` prepares separate backend and frontend services on Render.
+
+Before deploying:
+
+1. Create a production MongoDB database and add its connection string.
+2. Let Render generate a new `JWT_SECRET`; do not reuse the local value.
+3. Set `CLIENT_ORIGIN` to the deployed frontend origin.
+4. Set `VITE_API_URL` to `https://<api-service>.onrender.com/api`.
+5. Set `VITE_USE_MOCK=false`.
+6. Deploy `annapurna-api`, then deploy `annapurna-client`.
+7. Run `npm run seed` only when the production database should receive demo data.
+
+No credentials or local `.env` files are stored in Git.

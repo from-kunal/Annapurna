@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: annapurna-api
+    runtime: node
+    plan: free
+    rootDir: .
+    buildCommand: npm install
+    startCommand: npm run start --workspace=src/server
+    healthCheckPath: /api/health
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: PORT
+        value: 10000
+      - key: CLIENT_ORIGIN
+        sync: false
+
+  - type: web
+    name: annapurna-client
+    runtime: static
+    plan: free
+    rootDir: .
+    buildCommand: npm install && npm run build --workspace=src/client
+    staticPublishPath: src/client/dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        sync: false
+      - key: VITE_USE_MOCK
+        value: false
