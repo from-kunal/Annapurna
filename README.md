@@ -117,7 +117,7 @@ Backend: Node · Express · MongoDB · Mongoose · JWT · bcrypt
 
 ## Deployment readiness
 
-`render.yaml` prepares separate backend and frontend services on Render.
+`render.yaml` prepares the Express API service on Render.
 
 Before deploying:
 

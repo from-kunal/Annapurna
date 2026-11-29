@@ -18,19 +18,3 @@ services:
         value: 10000
       - key: CLIENT_ORIGIN
         sync: false
-
-  - type: web
-    name: annapurna-client
-    runtime: static
-    rootDir: .
-    buildCommand: npm install && npm run build --workspace=src/client
-    staticPublishPath: src/client/dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      - key: VITE_API_URL
-        sync: false
-      - key: VITE_USE_MOCK
-        value: false
