@@ -32,6 +32,10 @@ export default function AddListing() {
     city: user?.city || CITIES[0],
     pickupFrom: toTime(Date.now() + 60 * 60_000),
     pickupUntil: toTime(Date.now() + 120 * 60_000),
+    mode: 'donation',
+    mrp: '',
+    salePrice: '',
+    expiry: '',
   }))
 
   useEffect(() => {
@@ -63,6 +67,11 @@ export default function AddListing() {
       ? new Date(Date.now() + 3_600_000).toISOString()
       : previewUntil.toISOString(),
     donor: { orgName: user?.orgName || user?.name || 'Your business' },
+    mode: draft.mode,
+    mrp: draft.mrp ? Number(draft.mrp) : null,
+    salePrice: draft.salePrice ? Number(draft.salePrice) : null,
+    expiry: draft.expiry || null,
+    remainingQuantity: Number(draft.quantity) || 0,
   }
 
   return (
@@ -71,7 +80,9 @@ export default function AddListing() {
 
       <div className="page">
         <h2 className="page-title">
-          Post <span className="saffron-text">surplus food</span>
+          {user?.role === 'supermarket'
+            ? <>Post <span className="saffron-text">surplus product</span></>
+            : <>Post <span className="saffron-text">surplus food</span></>}
         </h2>
         <p className="page-sub mb-5">
           Goes live on the NGO feed instantly. One-off surplus — a wedding, a

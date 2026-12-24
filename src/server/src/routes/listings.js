@@ -2,27 +2,42 @@ import express from 'express'
 import mongoose from 'mongoose'
 import Listing from '../models/Listing.js'
 import Claim from '../models/Claim.js'
+import User from '../models/User.js'
 import { protect, role } from '../middleware/auth.js'
 
 const router = express.Router()
 const categories = ['cooked', 'raw', 'packaged', 'bakery', 'dairy']
+const productCategories = ['products', 'household']
 
-const DONOR_FIELDS = 'name orgName city phone role'
+const DONOR_FIELDS = 'name orgName city phone role organizationType organizationVerified isVerifiedOrganization emailVerified'
 
 // Lazy expiry sweep: `available` + pickupUntil < now -> `expired`.
 const expireOldListings = () =>
   Listing.updateMany(
-    { status: 'available', pickupUntil: { $lt: new Date() } },
+    {
+      status: 'available',
+      $or: [
+        { listingType: 'donation', pickupUntil: { $lt: new Date() } },
+        { listingType: 'sale', $or: [{ expiresAt: { $lt: new Date() } }, { expiresAt: null }] },
+      ],
+    },
     { $set: { status: 'expired' } },
   )
 
-// GET /api/listings?city=Dhangadhi&category=cooked — NGO only.
-router.get('/', protect, role('ngo'), async (req, res) => {
+// GET /api/listings?city=Dhangadhi&category=cooked — NGO and customer feed.
+router.get('/', protect, role('ngo', 'customer'), async (req, res) => {
   await expireOldListings()
 
   const query = {
     status: 'available',
-    pickupUntil: { $gte: new Date() },
+  }
+  if (req.user.role === 'ngo') {
+    query.listingType = 'donation'
+    query.pickupUntil = { $gte: new Date() }
+  } else {
+    query.listingType = 'sale'
+    query.remainingQuantity = { $gt: 0 }
+    query.expiresAt = { $gte: new Date() }
   }
   if (req.query.city) query.city = req.query.city
   if (req.query.category && req.query.category !== 'all') {
@@ -36,9 +51,10 @@ router.get('/', protect, role('ngo'), async (req, res) => {
 })
 
 // POST /api/listings — donor only.
-router.post('/', protect, role('donor'), async (req, res) => {
+router.post('/', protect, role('donor', 'supermarket'), async (req, res) => {
   const body = req.body
   const title = String(body.title || '').trim()
+  const listingType = body.listingType || body.mode || body.listingMode || 'donation'
   const category = body.category
   const quantity = Number(body.quantity)
   const pickupAddress = String(body.pickupAddress || '').trim()
@@ -68,11 +84,78 @@ router.post('/', protect, role('donor'), async (req, res) => {
     return res.status(400).json({ message: 'Pickup end must be after pickup start' })
   }
 
+  if (listingType === 'sale') {
+    const mrp = Number(body.mrp)
+    const salePrice = Number(body.salePrice)
+    const expiresAt = new Date(body.expiresAt || body.expiry)
+    const productCategory = body.productCategory
+    const productCondition = String(body.productCondition || '').trim()
+    const seller = await User.findById(req.user.id)
+
+    if (seller?.role !== 'supermarket' && !['supermarket', 'grocery'].includes(seller?.organizationType)) {
+      return res.status(400).json({ message: 'Only verified supermarket or grocery organizations can create sale listings' })
+    }
+    if (!seller.organizationVerified && !seller.isVerifiedOrganization) {
+      return res.status(400).json({ message: 'Only verified supermarket or grocery organizations can create sale listings' })
+    }
+    if (category === 'cooked' || !productCategories.includes(productCategory)) {
+      return res.status(400).json({ message: 'Sales must be products or household items, not cooked food' })
+    }
+    if (!Number.isFinite(mrp) || mrp <= 0) {
+      return res.status(400).json({ message: 'MRP must be greater than 0' })
+    }
+    if (!Number.isFinite(salePrice) || salePrice <= 0) {
+      return res.status(400).json({ message: 'Sale price must be greater than 0' })
+    }
+    if (salePrice > mrp * 0.5) {
+      return res.status(400).json({ message: 'Sale price must be at most 50 percent of MRP' })
+    }
+    if (Number.isNaN(expiresAt.getTime())) {
+      return res.status(400).json({ message: 'Sale expiry date is invalid' })
+    }
+    const now = new Date()
+    const tomorrow = new Date(now)
+    tomorrow.setUTCHours(0, 0, 0, 0)
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    const maxExpiry = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000)
+    if (expiresAt < tomorrow || expiresAt > maxExpiry) {
+      return res.status(400).json({ message: 'Sale expiry must be from tomorrow through 90 days' })
+    }
+
+    const listing = await Listing.create({
+      title,
+      description: String(body.description || '').trim(),
+      category,
+      quantity,
+      remainingQuantity: quantity,
+      unit: String(body.unit || 'pieces').trim() || 'pieces',
+      pickupAddress,
+      city,
+      pickupFrom,
+      pickupUntil,
+      donor: req.user.id,
+      status: 'available',
+      listingType: 'sale',
+      expiresAt,
+      productCategory,
+      productCondition,
+      imageUrl: String(body.imageUrl || '').trim(),
+      mrp,
+      salePrice,
+    })
+    await listing.populate('donor', DONOR_FIELDS)
+    return res.status(201).json(listing)
+  }
+  if (listingType !== 'donation') {
+    return res.status(400).json({ message: 'Listing type must be donation or sale' })
+  }
+
   const listing = await Listing.create({
     title,
     description: String(body.description || '').trim(),
     category,
     quantity,
+    remainingQuantity: quantity,
     unit: String(body.unit || 'meals').trim() || 'meals',
     pickupAddress,
     city,
@@ -80,13 +163,14 @@ router.post('/', protect, role('donor'), async (req, res) => {
     pickupUntil,
     donor: req.user.id,
     status: 'available',
+    listingType: 'donation',
   })
   await listing.populate('donor', DONOR_FIELDS)
   return res.status(201).json(listing)
 })
 
 // GET /api/listings/mine — donor only, each row with its claim attached.
-router.get('/mine', protect, role('donor'), async (req, res) => {
+router.get('/mine', protect, role('donor', 'supermarket'), async (req, res) => {
   await expireOldListings()
 
   const listings = await Listing.find({ donor: req.user.id }).sort({ createdAt: -1 })
@@ -94,25 +178,73 @@ router.get('/mine', protect, role('donor'), async (req, res) => {
   for (const listing of listings) {
     const claim = await Claim.findOne({ listing: listing._id })
       .populate('ngo', DONOR_FIELDS)
+      .populate('customer', DONOR_FIELDS)
       .sort({ createdAt: -1 })
     result.push({ ...listing.toObject(), claim })
   }
   return res.json(result)
 })
 
-// POST /api/listings/:id/claim — NGO only, atomic.
-router.post('/:id/claim', protect, role('ngo'), async (req, res) => {
+// POST /api/listings/:id/claim — NGO claims donations; customers claim sales.
+router.post('/:id/claim', protect, role('ngo', 'customer'), async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     return res.status(404).json({ message: 'Listing not found' })
   }
 
   const listing = await Listing.findById(req.params.id)
   if (!listing) return res.status(404).json({ message: 'Listing not found' })
-  if (listing.status === 'expired' || listing.pickupUntil < new Date()) {
+  if (listing.status === 'expired' ||
+      (listing.listingType === 'sale' && (!listing.expiresAt || listing.expiresAt < new Date())) ||
+      (listing.listingType === 'donation' && (!listing.pickupUntil || listing.pickupUntil < new Date()))) {
     return res.status(400).json({ message: 'This pickup window has already closed' })
   }
 
-  // The status filter makes two NGOs racing safe: only one wins.
+  if (listing.listingType === 'sale') {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({ message: 'Only customers can claim sale listings' })
+    }
+    const quantity = Number(req.body?.quantity)
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return res.status(400).json({ message: 'Claim quantity must be greater than 0' })
+    }
+    if (quantity > listing.remainingQuantity) {
+      return res.status(400).json({ message: 'Claim quantity exceeds remaining stock' })
+    }
+
+    const claimed = await Listing.findOneAndUpdate(
+      { _id: listing._id, status: 'available', remainingQuantity: { $gte: quantity } },
+      { $inc: { remainingQuantity: -quantity } },
+      { new: true },
+    )
+    if (!claimed) {
+      return res.status(409).json({ message: 'This listing has already been claimed' })
+    }
+    if (claimed.remainingQuantity === 0) {
+      claimed.status = 'claimed'
+      await claimed.save()
+    }
+
+    let claim
+    try {
+      claim = await Claim.create({
+        listing: claimed._id,
+        customer: req.user.id,
+        quantity,
+        status: 'pending',
+      })
+    } catch (error) {
+      claimed.remainingQuantity = (claimed.remainingQuantity || 0) + quantity
+      claimed.status = 'available'
+      await claimed.save()
+      throw error
+    }
+    await claimed.populate('donor', DONOR_FIELDS)
+    return res.json({ listing: claimed, claim })
+  }
+
+  if (req.user.role !== 'ngo') {
+    return res.status(403).json({ message: 'Only NGOs can claim donation listings' })
+  }
   const claimed = await Listing.findOneAndUpdate(
     { _id: listing._id, status: 'available' },
     { $set: { status: 'claimed' } },
@@ -121,47 +253,74 @@ router.post('/:id/claim', protect, role('ngo'), async (req, res) => {
   if (!claimed) {
     return res.status(409).json({ message: 'This listing has already been claimed' })
   }
-
   const claim = await Claim.create({
     listing: claimed._id,
     ngo: req.user.id,
+    quantity: claimed.quantity,
     status: 'pending',
+    ngoConfirmed: false,
+    donorConfirmed: false,
   })
   await claimed.populate('donor', DONOR_FIELDS)
   return res.json({ listing: claimed, claim })
 })
 
-// PATCH /api/listings/:id/complete — donor owner only.
-router.patch('/:id/complete', protect, role('donor'), async (req, res) => {
+// PATCH /api/listings/:id/complete — donation owner; sale seller or customer confirmation.
+router.patch('/:id/complete', protect, role('donor', 'supermarket', 'ngo', 'customer'), async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     return res.status(404).json({ message: 'Listing not found' })
   }
 
   const listing = await Listing.findById(req.params.id)
   if (!listing) return res.status(404).json({ message: 'Listing not found' })
-  if (listing.donor.toString() !== req.user.id) {
-    return res.status(403).json({ message: 'Not allowed' })
-  }
-  if (listing.status !== 'claimed') {
-    return res.status(400).json({ message: 'This listing is not awaiting pickup' })
+  if (listing.listingType === 'sale') {
+    const claim = req.user.role === 'customer'
+      ? await Claim.findOne({ listing: listing._id, customer: req.user.id, status: 'pending' })
+      : await Claim.findOne({ listing: listing._id, status: 'pending' })
+    if (!claim) return res.status(400).json({ message: 'No pending claim found for this listing' })
+    if (req.user.role === 'customer' && claim.customer.toString() !== req.user.id) {
+      return res.status(403).json({ message: 'Not allowed' })
+    }
+    if (req.user.role === 'donor' || req.user.role === 'supermarket') {
+      if (listing.donor.toString() !== req.user.id) return res.status(403).json({ message: 'Not allowed' })
+      claim.sellerConfirmed = true
+      claim.donorConfirmed = true
+    } else if (req.user.role === 'customer') {
+      claim.customerConfirmed = true
+      claim.ngoConfirmed = true
+    } else {
+      return res.status(403).json({ message: 'Not allowed' })
+    }
+    if (claim.sellerConfirmed && claim.customerConfirmed) {
+      claim.status = 'completed'
+      claim.pickedUpAt = new Date()
+      if (listing.remainingQuantity === 0) listing.status = 'picked_up'
+    }
+    await claim.save()
+    await listing.save()
+    await listing.populate('donor', DONOR_FIELDS)
+    return res.json({ listing, claim })
   }
 
+  if (listing.donor.toString() !== req.user.id) return res.status(403).json({ message: 'Not allowed' })
+  if (listing.status !== 'claimed') return res.status(400).json({ message: 'This listing is not awaiting pickup' })
   const claim = await Claim.findOne({ listing: listing._id, status: 'pending' })
-  if (!claim) {
-    return res.status(400).json({ message: 'No pending claim found for this listing' })
-  }
-
+  if (!claim) return res.status(400).json({ message: 'No pending claim found for this listing' })
   listing.status = 'picked_up'
-  await listing.save()
   claim.status = 'completed'
   claim.pickedUpAt = new Date()
+  claim.donorConfirmed = true
+  claim.ngoConfirmed = true
+  claim.sellerConfirmed = true
+  claim.customerConfirmed = claim.customer ? true : false
+  await listing.save()
   await claim.save()
   await listing.populate('donor', DONOR_FIELDS)
   return res.json({ listing, claim })
 })
 
 // DELETE /api/listings/:id — donor owner only, available only.
-router.delete('/:id', protect, role('donor'), async (req, res) => {
+router.delete('/:id', protect, role('donor', 'supermarket'), async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     return res.status(404).json({ message: 'Listing not found' })
   }

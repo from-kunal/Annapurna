@@ -5,7 +5,16 @@ const userSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, minlength: 6 },
-    role: { type: String, enum: ['donor', 'ngo', 'admin'], required: true },
+    role: { type: String, enum: ['donor', 'ngo', 'customer', 'supermarket', 'admin'], required: true },
+    organizationType: {
+      type: String,
+      enum: ['individual', 'restaurant', 'hotel', 'canteen', 'ngo', 'supermarket', 'grocery', 'other', ''],
+      default: '',
+      trim: true,
+    },
+    organizationVerified: { type: Boolean, default: false },
+    isVerifiedOrganization: { type: Boolean, default: false },
+    emailVerified: { type: Boolean, default: false },
     // Optional: an individual posting one-off surplus has no organisation,
     // so registration defaults this to `name`.
     orgName: { type: String, default: '', trim: true },

@@ -1,12 +1,14 @@
 // Shared vocabulary. These values MUST stay in sync with the backend enums.
 // Source of truth: API.md § Enums.
 
-export const ROLES = ['donor', 'ngo', 'admin']
+export const ROLES = ['donor', 'ngo', 'admin', 'customer', 'supermarket']
 
 export const ROLE_HOME = {
   donor: '/my-listings',
   ngo: '/feed',
   admin: '/admin',
+  customer: '/customer/dashboard',
+  supermarket: '/supermarket/dashboard',
 }
 
 // `listings.category` enum — exactly what listingSchema allows.

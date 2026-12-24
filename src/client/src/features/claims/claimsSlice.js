@@ -20,6 +20,18 @@ export const fetchMyClaims = createAsyncThunk(
   },
 )
 
+export const cancelClaim = createAsyncThunk(
+  'claims/cancelClaim',
+  async (claimId, { rejectWithValue }) => {
+    try {
+      const { data } = await api.delete(`/claims/${claimId}`)
+      return { ...data, id: data.id || claimId }
+    } catch (error) {
+      return rejectWithValue(apiMessage(error, 'Could not cancel this claim.'))
+    }
+  },
+)
+
 const claimsSlice = createSlice({
   name: 'claims',
   initialState,
@@ -41,6 +53,11 @@ const claimsSlice = createSlice({
       .addCase(fetchMyClaims.rejected, (state, action) => {
         state.status = 'failed'
         state.error = action.payload || 'Could not load your claims.'
+      })
+      .addCase(cancelClaim.fulfilled, (state, action) => {
+        state.myClaims = state.myClaims.filter(
+          (claim) => claim._id !== action.payload.id,
+        )
       })
   },
 })

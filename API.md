@@ -115,10 +115,12 @@ toast. Do not return `{ error: ... }`, arrays, or HTML.
 ## 4. Enums (must match exactly)
 
 ```
-users.role          donor | ngo | admin
+users.role          donor | ngo | customer | supermarket | admin
 listings.category   cooked | raw | packaged | bakery | dairy
 listings.status     available | claimed | picked_up | expired
 claims.status       pending | completed | cancelled
+listings.listingType donation | sale
+listings.productCategory products | household
 ```
 
 `listings.unit` is a free string. The UI offers: `meals`, `kg`, `packs`,
@@ -159,6 +161,14 @@ Only these fields — the client renders `orgName`, `name`, `city`, `phone`:
   "pickupUntil": "2026-11-28T15:35:00.000Z",
   "donor": "usr_donor_1",
   "status": "available",
+  "listingType": "donation",
+  "remainingQuantity": 30,
+  "expiresAt": null,
+  "productCategory": null,
+  "productCondition": "",
+  "imageUrl": "",
+  "mrp": null,
+  "salePrice": null,
   "createdAt": "2026-11-28T14:00:00.000Z",
   "updatedAt": "2026-11-28T14:00:00.000Z"
 }
@@ -183,6 +193,11 @@ A `Listing` with `donor` replaced by a `PublicUser` object:
   "listing": "lst_009",
   "ngo": "usr_ngo_1",
   "status": "pending",
+  "quantity": 30,
+  "donorConfirmed": false,
+  "ngoConfirmed": false,
+  "sellerConfirmed": false,
+  "customerConfirmed": false,
   "pickedUpAt": null,
   "createdAt": "2026-11-28T14:40:00.000Z",
   "updatedAt": "2026-11-28T14:40:00.000Z"
@@ -219,6 +234,9 @@ Request:
   admins are seeded, never self-registered.
 - `password` min 6 characters, bcrypt-hashed before saving.
 - `email` lowercased, unique.
+- `role` may be `donor`, `ngo`, `customer`, or `supermarket`.
+- Optional organisation fields: `organizationType`, `organizationVerified`,
+  `isVerifiedOrganization`, and `emailVerified`.
 - `orgName` — required in the client for kitchens and NGOs; optional for a
   donor posting one-off event surplus. It is the name shown on listing cards.
   If missing or blank, default it to `name` so an individual host can register
@@ -302,6 +320,13 @@ Validation, in this order (return the first failure with 400):
 
 Response: `201 ListingWithDonor`.
 
+Sale listings use `listingType: "sale"` (legacy aliases `mode` /
+`listingMode` are accepted). Sellers must have role `supermarket` or a
+verified `supermarket` / `grocery` organization. Sales require
+`productCategory: "products" | "household"`, must not use the cooked category,
+`mrp > 0`, `salePrice > 0`, and `salePrice <= 0.5 * mrp`.
+`expiresAt` must be at least tomorrow and no more than 90 days from now.
+
 ---
 
 ### 6.5 `GET /listings/mine` — donor only
@@ -359,6 +384,15 @@ Rules (all server-enforced):
 
 The client uses the returned `listing._id` to remove the card from the feed
 instantly — no refetch.
+
+For sale listings, customers claim with `{ "quantity": 2 }`. The claim must not
+exceed `remainingQuantity`; successful claims atomically decrement stock.
+Sale listings remain available while stock remains and become claimed at zero.
+
+### 6.6a `DELETE /claims/:id` — claimant only
+
+Cancels a pending claim and restores `quantity` to sale stock. Donation claims
+restore their listing to `available`.
 
 ---
 

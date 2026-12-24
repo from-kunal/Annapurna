@@ -1,17 +1,49 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAppDispatch, useAppSelector } from '../app/hooks'
 import EmptyState from '../components/EmptyState'
 import Navbar from '../components/Navbar'
-import { fetchMyClaims } from '../features/claims/claimsSlice'
+import { cancelClaim, fetchMyClaims } from '../features/claims/claimsSlice'
+import { completeListing } from '../features/listings/listingsSlice'
 import { CATEGORY_MAP, CLAIM_STATUS } from '../lib/constants'
 import { fmtTime, fmtWindow, quantityLabel, timeAgo } from '../lib/format'
+import { useToast } from '../lib/useToast'
 
 const BAR = { pending: 'bar-amber', completed: 'bar-green', cancelled: 'bar-grey' }
 
 export default function MyClaims() {
   const dispatch = useAppDispatch()
   const { myClaims, status, error } = useAppSelector((state) => state.claims)
+  const [confirmingId, setConfirmingId] = useState(null)
+  const [cancellingId, setCancellingId] = useState(null)
+  const toast = useToast()
+  const { user } = useAppSelector((state) => state.auth)
+
+  async function handleConfirm(claim) {
+    if (!claim.listing?._id) return
+    setConfirmingId(claim._id)
+    try {
+      await dispatch(completeListing(claim.listing._id)).unwrap()
+      await dispatch(fetchMyClaims())
+      toast('Pickup confirmed.')
+    } catch (message) {
+      toast(message || 'Could not confirm pickup.', 'error')
+    } finally {
+      setConfirmingId(null)
+    }
+  }
+
+  async function handleCancel(claim) {
+    setCancellingId(claim._id)
+    try {
+      await dispatch(cancelClaim(claim._id)).unwrap()
+      toast('Claim cancelled. Stock is available again.')
+    } catch (message) {
+      toast(message || 'Could not cancel this claim.', 'error')
+    } finally {
+      setCancellingId(null)
+    }
+  }
 
   useEffect(() => {
     dispatch(fetchMyClaims())
@@ -132,7 +164,7 @@ export default function MyClaims() {
                               <b className="text-ink">
                                 {listing.donor?.orgName || listing.donor?.name}
                               </b>{' '}
-                              · 📍 {listing.city} · {quantityLabel(listing.quantity, listing.unit)} ·{' '}
+                              · 📍 {listing.city} · {quantityLabel(claim.quantity || listing.quantity, listing.unit)} ·{' '}
                               {category.emoji} {category.label}
                             </>
                           ) : (
@@ -147,12 +179,21 @@ export default function MyClaims() {
 
                     {listing ? (
                       <div className="mt-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[11.5px] text-muted">
-                        <span>
-                          Pickup window:{' '}
-                          <b className="text-ink">
-                            {fmtWindow(listing.pickupFrom, listing.pickupUntil)}
-                          </b>
-                        </span>
+                        {(listing.listingType || listing.mode || listing.listingMode) === 'sale' ? (
+                          <span>
+                            Sale expiry:{' '}
+                            <b className="text-ink">
+                              {listing.expiresAt ? fmtTime(listing.expiresAt) : 'Not specified'}
+                            </b>
+                          </span>
+                        ) : (
+                          <span>
+                            Pickup window:{' '}
+                            <b className="text-ink">
+                              {fmtWindow(listing.pickupFrom, listing.pickupUntil)}
+                            </b>
+                          </span>
+                        )}
                         <span>
                           Address:{' '}
                           <b className="text-ink">{listing.pickupAddress}</b>
@@ -170,6 +211,27 @@ export default function MyClaims() {
                           <span>
                             Contact: <b className="text-ink">{listing.donor.phone}</b>
                           </span>
+                        ) : null}
+                        {claim.status === 'pending' &&
+                        (user?.role === 'customer' || user?.role === 'ngo') ? (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              className="btn btn-saffron btn-sm"
+                              onClick={() => handleConfirm(claim)}
+                              disabled={confirmingId === claim._id}
+                            >
+                              {confirmingId === claim._id ? 'Confirming…' : '✓ Confirm receipt'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => handleCancel(claim)}
+                              disabled={cancellingId === claim._id}
+                            >
+                              {cancellingId === claim._id ? 'Cancelling…' : 'Cancel claim'}
+                            </button>
+                          </div>
                         ) : null}
                       </div>
                     ) : null}

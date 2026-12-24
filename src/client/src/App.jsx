@@ -10,6 +10,8 @@ import MyClaims from './pages/MyClaims'
 import MyListings from './pages/MyListings'
 import NotFound from './pages/NotFound'
 import Register from './pages/Register'
+import CustomerDashboard from './pages/CustomerDashboard'
+import SupermarketDashboard from './pages/SupermarketDashboard'
 
 export default function App() {
   return (
@@ -30,6 +32,18 @@ export default function App() {
         <Route element={<ProtectedRoute role="donor" />}>
           <Route path="/my-listings" element={<MyListings />} />
           <Route path="/add-food" element={<AddListing />} />
+        </Route>
+
+        {/* Supermarket and customer */}
+        <Route element={<ProtectedRoute role="supermarket" />}>
+          <Route path="/supermarket/dashboard" element={<SupermarketDashboard />} />
+          <Route path="/supermarket/listings" element={<MyListings />} />
+          <Route path="/add-product" element={<AddListing />} />
+        </Route>
+        <Route element={<ProtectedRoute role="customer" />}>
+          <Route path="/customer/dashboard" element={<CustomerDashboard />} />
+          <Route path="/customer/feed" element={<Feed />} />
+          <Route path="/customer/claims" element={<MyClaims />} />
         </Route>
 
         {/* Admin only */}

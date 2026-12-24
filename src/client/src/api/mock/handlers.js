@@ -67,9 +67,14 @@ function sweepExpired() {
   const now = Date.now()
   let changed = false
   for (const listing of db.listings) {
+    const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+    const deadline = sale
+      ? (listing.expiresAt || listing.expiry)
+      : listing.pickupUntil
     if (
       listing.status === 'available' &&
-      new Date(listing.pickupUntil).getTime() < now
+      deadline &&
+      new Date(deadline).getTime() < now
     ) {
       listing.status = 'expired'
       listing.updatedAt = nowIso()
@@ -153,11 +158,17 @@ export const handlers = [
     const city = String(body.city || '').trim()
     const orgName = String(body.orgName || '').trim()
     const phone = String(body.phone || '').trim()
+    const organizationType = String(body.organizationType || (role === 'supermarket' ? 'supermarket' : '')).trim()
+    const organizationVerified = false
+    const isVerifiedOrganization = false
+    const emailVerified = false
 
     if (!name) return fail('Name is required', 400)
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail('Enter a valid email address', 400)
     if (password.length < 6) return fail('Password must be at least 6 characters', 400)
-    if (!['donor', 'ngo'].includes(role)) return fail('Role must be donor or ngo', 400)
+    if (!['donor', 'ngo', 'customer', 'supermarket'].includes(role)) {
+      return fail('Role must be donor, ngo, customer or supermarket', 400)
+    }
     if (!city) return fail('City is required', 400)
     if (db.users.some((u) => u.email === email)) {
       return fail('An account with this email already exists', 409)
@@ -172,6 +183,10 @@ export const handlers = [
       orgName: orgName || name,
       city,
       phone,
+      organizationType,
+      organizationVerified,
+      isVerifiedOrganization,
+      emailVerified,
       createdAt: nowIso(),
     }
     db.users.push(user)
@@ -198,7 +213,7 @@ export const handlers = [
   // ── GET /api/listings?city=X&category=Y ────────────────────────────────
   http.get('/api/listings', async ({ request }) => {
     await delay(LATENCY)
-    const { error } = authorize(request, 'ngo')
+    const { user, error } = authorize(request, 'ngo', 'customer')
     if (error) return error
 
     sweepExpired()
@@ -208,11 +223,16 @@ export const handlers = [
     const category = url.searchParams.get('category')
     const now = Date.now()
 
-    let rows = db.listings.filter(
-      (l) =>
-        l.status === 'available' &&
-        new Date(l.pickupUntil).getTime() >= now,
-    )
+    let rows = db.listings.filter((l) => {
+      if (l.status !== 'available') return false
+      const sale = (l.listingType || l.mode || l.listingMode) === 'sale'
+      if (user.role === 'customer') {
+        return sale &&
+          Number(l.remainingQuantity ?? l.quantity) > 0 &&
+          new Date(l.expiresAt || l.expiry).getTime() >= now
+      }
+      return !sale && new Date(l.pickupUntil).getTime() >= now
+    })
     if (city) rows = rows.filter((l) => l.city === city)
     if (category && category !== 'all') {
       rows = rows.filter((l) => l.category === category)
@@ -228,7 +248,7 @@ export const handlers = [
   // ── POST /api/listings ─────────────────────────────────────────────────
   http.post('/api/listings', async ({ request }) => {
     await delay(LATENCY)
-    const { user, error } = authorize(request, 'donor')
+    const { user, error } = authorize(request, 'donor', 'supermarket')
     if (error) return error
 
     const body = await request.json().catch(() => ({}))
@@ -241,6 +261,19 @@ export const handlers = [
     const city = String(body.city || '').trim()
     const from = new Date(body.pickupFrom)
     const until = new Date(body.pickupUntil)
+    const mode = body.mode || body.listingMode || 'donation'
+    const mrp = body.mrp === '' || body.mrp == null ? null : Number(body.mrp)
+    const salePrice =
+      body.salePrice === '' || body.salePrice == null ? null : Number(body.salePrice)
+    const expiryDate = body.expiry ? new Date(body.expiry) : null
+    const expiry = expiryDate && !Number.isNaN(expiryDate.getTime())
+      ? expiryDate.toISOString()
+      : null
+    const remainingQuantity =
+      body.remainingQuantity == null ? quantity : Number(body.remainingQuantity)
+    const productCategory = body.productCategory || null
+    const productCondition = String(body.productCondition || '').trim()
+    const imageUrl = String(body.imageUrl || '').trim()
 
     if (!title) return fail('Title is required', 400)
     if (!CATEGORY_VALUES.includes(category)) return fail('Choose a valid category', 400)
@@ -252,6 +285,44 @@ export const handlers = [
     if (Number.isNaN(from.getTime())) return fail('Pickup start time is invalid', 400)
     if (Number.isNaN(until.getTime())) return fail('Pickup end time is invalid', 400)
     if (until <= from) return fail('Pickup end must be after pickup start', 400)
+    if (!['donation', 'sale'].includes(mode)) {
+      return fail('Listing mode must be donation or sale', 400)
+    }
+    if (mode === 'sale' && (!Number.isFinite(mrp) || !Number.isFinite(salePrice))) {
+      return fail('MRP and sale price are required for sale listings', 400)
+    }
+    if (mode === 'sale' && salePrice < 0) {
+      return fail('Sale price must be 0 or greater', 400)
+    }
+    if (!Number.isFinite(remainingQuantity) || remainingQuantity <= 0 || remainingQuantity > quantity) {
+      return fail('Remaining quantity must be greater than 0 and not exceed quantity', 400)
+    }
+    if (expiry && Number.isNaN(new Date(expiry).getTime())) {
+      return fail('Expiry date is invalid', 400)
+    }
+    if (mode === 'sale') {
+      if (user.role !== 'supermarket' && !['supermarket', 'grocery'].includes(user.organizationType)) {
+        return fail('Only verified supermarket or grocery organizations can create sale listings', 400)
+      }
+      if (!user.organizationVerified && !user.isVerifiedOrganization) {
+        return fail('Only verified supermarket or grocery organizations can create sale listings', 400)
+      }
+      if (category === 'cooked') {
+        return fail('Sales must be products or household items, not cooked food', 400)
+      }
+      if (!['products', 'household'].includes(productCategory)) {
+        return fail('Sales must be products or household items, not cooked food', 400)
+      }
+      if (mrp <= 0 || salePrice > mrp * 0.5) {
+        return fail('Sale price must be at most 50 percent of MRP', 400)
+      }
+      if (!expiry) return fail('Sale expiry date is required', 400)
+      const expires = new Date(expiry).getTime()
+      const now = Date.now()
+      if (expires < now + 24 * 60 * 60 * 1000 || expires > now + 90 * 24 * 60 * 60 * 1000) {
+        return fail('Sale expiry must be from tomorrow through 90 days', 400)
+      }
+    }
 
     const listing = {
       _id: newId('lst'),
@@ -264,6 +335,17 @@ export const handlers = [
       city,
       pickupFrom: from.toISOString(),
       pickupUntil: until.toISOString(),
+      mode,
+      listingMode: mode,
+      listingType: mode,
+      mrp,
+      salePrice,
+      expiry,
+      expiresAt: expiry,
+      productCategory,
+      productCondition,
+      imageUrl,
+      remainingQuantity,
       donor: user._id,
       status: 'available',
       createdAt: nowIso(),
@@ -278,7 +360,7 @@ export const handlers = [
   // ── GET /api/listings/mine ─────────────────────────────────────────────
   http.get('/api/listings/mine', async ({ request }) => {
     await delay(LATENCY)
-    const { user, error } = authorize(request, 'donor')
+    const { user, error } = authorize(request, 'donor', 'supermarket')
     if (error) return error
 
     sweepExpired()
@@ -294,6 +376,7 @@ export const handlers = [
             ? {
                 ...claim,
                 ngo: publicUser(db.users.find((u) => u._id === claim.ngo)),
+                customer: publicUser(db.users.find((u) => u._id === claim.customer)),
               }
             : null,
         }
@@ -305,8 +388,9 @@ export const handlers = [
   // ── POST /api/listings/:id/claim ───────────────────────────────────────
   http.post('/api/listings/:id/claim', async ({ request, params }) => {
     await delay(LATENCY)
-    const { user, error } = authorize(request, 'ngo')
+    const { user, error } = authorize(request, 'ngo', 'customer')
     if (error) return error
+    const body = await request.json().catch(() => ({}))
 
     sweepExpired()
     const listing = db.listings.find((l) => l._id === params.id)
@@ -317,15 +401,38 @@ export const handlers = [
     if (listing.status !== 'available') {
       return fail('This listing has already been claimed', 409)
     }
+    const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+    if (sale && user.role !== 'customer') {
+      return fail('Only customers can claim sale listings', 403)
+    }
+    if (!sale && user.role !== 'ngo') {
+      return fail('Only NGOs can claim donation listings', 403)
+    }
+    const available = Number(listing.remainingQuantity ?? listing.quantity)
+    const quantity = body.quantity == null ? available : Number(body.quantity)
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return fail('Claim quantity must be greater than 0', 400)
+    }
+    if (quantity > available) {
+      return fail('Claim quantity exceeds remaining stock', 400)
+    }
 
-    listing.status = 'claimed'
+    listing.remainingQuantity = available - quantity
+    listing.status = listing.remainingQuantity <= 0 ? 'claimed' : 'available'
     listing.updatedAt = nowIso()
 
     const claim = {
       _id: newId('clm'),
       listing: listing._id,
-      ngo: user._id,
+      ngo: user.role === 'ngo' ? user._id : null,
+      customer: user.role === 'customer' ? user._id : null,
+      claimant: user._id,
+      quantity,
       status: 'pending',
+      donorConfirmed: false,
+      ngoConfirmed: user.role === 'ngo',
+      sellerConfirmed: false,
+      customerConfirmed: false,
       pickedUpAt: null,
       createdAt: nowIso(),
       updatedAt: nowIso(),
@@ -339,25 +446,60 @@ export const handlers = [
   // ── PATCH /api/listings/:id/complete ───────────────────────────────────
   http.patch('/api/listings/:id/complete', async ({ request, params }) => {
     await delay(LATENCY)
-    const { user, error } = authorize(request, 'donor')
+    const { user, error } = authorize(request, 'donor', 'supermarket', 'ngo', 'customer')
     if (error) return error
 
     const listing = db.listings.find((l) => l._id === params.id)
     if (!listing) return fail('Listing not found', 404)
-    if (listing.donor !== user._id) return fail('Not allowed', 403)
-    if (listing.status !== 'claimed') {
-      return fail('This listing is not awaiting pickup', 400)
-    }
-
     const claim = db.claims.find(
       (c) => c.listing === listing._id && c.status === 'pending',
     )
     if (!claim) return fail('No pending claim found for this listing', 400)
-
-    listing.status = 'picked_up'
+    const isSeller = listing.donor === user._id
+    const isClaimant =
+      claim.ngo === user._id ||
+      claim.customer === user._id ||
+      claim.claimant === user._id
+    if (!isSeller && !isClaimant) return fail('Not allowed', 403)
+    if (listing.status !== 'claimed' && listing.remainingQuantity === 0) {
+      return fail('This listing is not awaiting pickup', 400)
+    }
+    const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+    if (sale) {
+      if (isSeller) {
+        claim.sellerConfirmed = true
+        claim.donorConfirmed = true
+      } else if (user.role === 'customer') {
+        claim.customerConfirmed = true
+        claim.ngoConfirmed = true
+      } else {
+        return fail('Not allowed', 403)
+      }
+      if (claim.sellerConfirmed && claim.customerConfirmed) {
+        claim.status = 'completed'
+        claim.pickedUpAt = nowIso()
+        if (Number(listing.remainingQuantity ?? listing.quantity) === 0) {
+          listing.status = 'picked_up'
+        }
+      }
+    } else {
+      if (isSeller) {
+        claim.sellerConfirmed = true
+        claim.donorConfirmed = true
+      } else if (user.role === 'ngo') {
+        claim.ngoConfirmed = true
+      } else {
+        return fail('Not allowed', 403)
+      }
+      if (claim.sellerConfirmed && claim.ngoConfirmed) {
+        claim.status = 'completed'
+        claim.pickedUpAt = nowIso()
+        if (Number(listing.remainingQuantity ?? listing.quantity) === 0) {
+          listing.status = 'picked_up'
+        }
+      }
+    }
     listing.updatedAt = nowIso()
-    claim.status = 'completed'
-    claim.pickedUpAt = nowIso()
     claim.updatedAt = nowIso()
     save()
 
@@ -367,7 +509,7 @@ export const handlers = [
   // ── DELETE /api/listings/:id ───────────────────────────────────────────
   http.delete('/api/listings/:id', async ({ request, params }) => {
     await delay(LATENCY)
-    const { user, error } = authorize(request, 'donor')
+    const { user, error } = authorize(request, 'donor', 'supermarket')
     if (error) return error
 
     // Sweep first: a listing whose window has closed must be `expired`,
@@ -392,11 +534,11 @@ export const handlers = [
   // ── GET /api/claims/mine ───────────────────────────────────────────────
   http.get('/api/claims/mine', async ({ request }) => {
     await delay(LATENCY)
-    const { user, error } = authorize(request, 'ngo')
+    const { user, error } = authorize(request, 'ngo', 'customer')
     if (error) return error
 
     const rows = db.claims
-      .filter((c) => c.ngo === user._id)
+      .filter((c) => c.claimant === user._id || c.ngo === user._id || c.customer === user._id)
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
       .map((claim) => {
         const listing = db.listings.find((l) => l._id === claim.listing)
@@ -407,6 +549,34 @@ export const handlers = [
       })
 
     return json(rows)
+  }),
+
+  // ── DELETE /api/claims/:id — cancel a pending claim and restore stock ──
+  http.delete('/api/claims/:id', async ({ request, params }) => {
+    await delay(LATENCY)
+    const { user, error } = authorize(request, 'ngo', 'customer')
+    if (error) return error
+    const claim = db.claims.find((c) => c._id === params.id)
+    if (!claim) return fail('Claim not found', 404)
+    if (claim.claimant !== user._id && claim.ngo !== user._id && claim.customer !== user._id) {
+      return fail('Not allowed', 403)
+    }
+    if (claim.status !== 'pending') {
+      return fail('Only pending claims can be cancelled', 400)
+    }
+    const listing = db.listings.find((l) => l._id === claim.listing)
+    if (!listing) return fail('Listing not found', 404)
+    claim.status = 'cancelled'
+    claim.updatedAt = nowIso()
+    if ((listing.listingType || listing.mode || listing.listingMode) === 'sale') {
+      listing.remainingQuantity = Number(listing.remainingQuantity ?? listing.quantity) + Number(claim.quantity || 1)
+      listing.status = 'available'
+    } else {
+      listing.status = 'available'
+    }
+    listing.updatedAt = nowIso()
+    save()
+    return json({ message: 'Claim cancelled', id: claim._id })
   }),
 
   // ── GET /api/leaderboard ──────────────────────────────────────────────

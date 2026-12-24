@@ -37,9 +37,15 @@ router.post('/register', async (req, res) => {
     if (password.length < 6) {
       return res.status(400).json({ message: 'Password must be at least 6 characters' })
     }
+    const organizationType = String(req.body.organizationType || '').trim().toLowerCase()
+    // Verification flags can only be set by seeded/demo data or an admin flow.
+    // Public registration never grants organization or email verification.
+    const emailVerified = false
+    const organizationVerified = false
+    const isVerifiedOrganization = false
     // Admins are seeded, never self-registered.
-    if (!['donor', 'ngo'].includes(role)) {
-      return res.status(400).json({ message: 'Role must be donor or ngo' })
+    if (!['donor', 'ngo', 'customer', 'supermarket'].includes(role)) {
+      return res.status(400).json({ message: 'Role must be donor, ngo, customer, or supermarket' })
     }
     if (!city) return res.status(400).json({ message: 'City is required' })
     if (await User.findOne({ email })) {
@@ -55,6 +61,10 @@ router.post('/register', async (req, res) => {
       orgName: orgName || name,
       city,
       phone,
+      organizationType,
+      organizationVerified,
+      isVerifiedOrganization,
+      emailVerified,
     })
     return res.status(201).json({ token: sign(user), user: safeUser(user) })
   } catch (error) {
