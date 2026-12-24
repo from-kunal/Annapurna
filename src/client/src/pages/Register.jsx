@@ -34,6 +34,20 @@ const AUDIENCES = [
     label: 'I collect & distribute',
     hint: 'NGO, food bank, shelter, community group',
   },
+  {
+    value: 'customer',
+    role: 'customer',
+    emoji: '🛒',
+    label: 'I am shopping',
+    hint: 'Buy surplus groceries at a lower price',
+  },
+  {
+    value: 'supermarket',
+    role: 'supermarket',
+    emoji: '🏪',
+    label: 'I run a supermarket',
+    hint: 'Donate or sell surplus grocery products',
+  },
 ]
 
 const ORG_FIELD = {
@@ -52,6 +66,16 @@ const ORG_FIELD = {
     placeholder: 'Sahara Sewa Samaj',
     hint: null,
   },
+  customer: {
+    label: 'Display name',
+    placeholder: 'Sita Sharma',
+    hint: null,
+  },
+  supermarket: {
+    label: 'Supermarket name *',
+    placeholder: 'FreshMart Dhangadhi',
+    hint: null,
+  },
 }
 
 export default function Register() {
@@ -61,7 +85,15 @@ export default function Register() {
   const { status, error } = useAppSelector((state) => state.auth)
 
   const roleParam = searchParams.get('role')
-  const [audience, setAudience] = useState(roleParam === 'ngo' ? 'ngo' : 'kitchen')
+  const [audience, setAudience] = useState(
+    roleParam === 'ngo'
+      ? 'ngo'
+      : roleParam === 'customer'
+        ? 'customer'
+        : roleParam === 'supermarket'
+          ? 'supermarket'
+          : 'kitchen',
+  )
   const [form, setForm] = useState({
     name: '',
     orgName: '',
@@ -74,10 +106,19 @@ export default function Register() {
   useEffect(() => {
     if (roleParam === 'ngo') setAudience('ngo')
     if (roleParam === 'donor') setAudience('kitchen')
+    if (roleParam === 'customer') setAudience('customer')
+    if (roleParam === 'supermarket') setAudience('supermarket')
   }, [roleParam])
 
   const busy = status === 'loading'
-  const role = audience === 'ngo' ? 'ngo' : 'donor'
+  const role =
+    audience === 'ngo'
+      ? 'ngo'
+      : audience === 'customer'
+        ? 'customer'
+        : audience === 'supermarket'
+          ? 'supermarket'
+          : 'donor'
   const org = ORG_FIELD[audience]
   const oneOff = audience === 'event'
 
@@ -94,6 +135,16 @@ export default function Register() {
       role,
       city: form.city,
       phone: form.phone.trim(),
+      organizationType:
+        audience === 'supermarket'
+          ? 'supermarket'
+          : audience === 'kitchen'
+            ? 'restaurant'
+            : audience === 'event'
+              ? 'other'
+              : audience === 'ngo'
+                ? 'ngo'
+                : 'individual',
       // Empty is fine: the API defaults orgName to `name` for one-off hosts.
       orgName: form.orgName.trim(),
     }

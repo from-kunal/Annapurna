@@ -25,9 +25,17 @@ const LINKS = {
     ['/admin', 'Overview'],
     ['/leaderboard', 'Donor Rankings'],
   ],
+  customer: [
+    ['/customer/dashboard', 'Marketplace'],
+    ['/customer/claims', 'My Claims'],
+  ],
+  supermarket: [
+    ['/supermarket/dashboard', 'My Products'],
+    ['/add-product', '+ Add Product'],
+  ],
 }
 
-const ROLE_LABEL = { donor: 'Donor', ngo: 'NGO', admin: 'Admin' }
+const ROLE_LABEL = { donor: 'Donor', ngo: 'NGO', admin: 'Admin', customer: 'Customer', supermarket: 'Supermarket' }
 
 /**
  * Two shapes:
@@ -78,6 +86,11 @@ export default function Navbar({ variant = 'app', landingLinks = false, cityCont
             <li>
               <Link className="nav-link" to="/register?role=ngo">
                 For NGOs
+              </Link>
+            </li>
+            <li>
+              <Link className="nav-link" to="/register?role=customer">
+                For Customers
               </Link>
             </li>
           </ul>

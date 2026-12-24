@@ -18,6 +18,7 @@ export default function MyListings() {
   const dispatch = useAppDispatch()
   const toast = useToast()
   const { myListings, myStatus, error } = useAppSelector((state) => state.listings)
+  const { user } = useAppSelector((state) => state.auth)
   const { mine: ranking, mineStatus, mineError } = useAppSelector(
     (state) => state.leaderboard,
   )
@@ -25,8 +26,8 @@ export default function MyListings() {
 
   useEffect(() => {
     dispatch(fetchMyListings())
-    dispatch(fetchMyLeaderboard())
-  }, [dispatch])
+    if (user?.role === 'donor') dispatch(fetchMyLeaderboard())
+  }, [dispatch, user?.role])
 
   const stats = useMemo(() => {
     const available = myListings.filter((l) => l.status === 'available').length
@@ -84,7 +85,9 @@ export default function MyListings() {
           My <span className="saffron-text">Listings</span>
         </h2>
         <p className="page-sub">
-          Track every donation from posted → claimed → picked up.
+          {user?.role === 'supermarket'
+            ? 'Track every donation or sale from posted → claimed → confirmed.'
+            : 'Track every donation from posted → claimed → picked up.'}
         </p>
 
         <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -114,6 +117,7 @@ export default function MyListings() {
           </div>
         </div>
 
+        {user?.role === 'donor' ? (
         <section className="mb-5 rounded-2xl border border-line bg-white p-4 md:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -164,6 +168,7 @@ export default function MyListings() {
             </div>
           )}
         </section>
+        ) : null}
 
         <div className="grid items-start gap-[22px] md:grid-cols-[1.9fr_1fr]">
           <div>
@@ -234,15 +239,18 @@ export default function MyListings() {
                       {fmtWindow(listing.pickupFrom, listing.pickupUntil)} ·{' '}
                       {quantityLabel(listing.quantity, listing.unit)} · {category.emoji}{' '}
                       {category.label}
+                      {(listing.listingType || listing.mode || listing.listingMode) === 'sale'
+                        ? ` · Sale Rs ${listing.salePrice ?? 0} (MRP Rs ${listing.mrp ?? 0})`
+                        : ' · Donation'}
                     </div>
 
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                       {listing.status === 'claimed' ? (
                         <>
                           <span className="match-note">
-                            🤝 {listing.claim?.ngo?.orgName || 'NGO'}{' '}
-                            {listing.claim?.ngo?.phone
-                              ? `· ${listing.claim.ngo.phone}`
+                            🤝 {listing.claim?.customer?.orgName || listing.claim?.ngo?.orgName || 'Claimant'}{' '}
+                            {(listing.claim?.customer?.phone || listing.claim?.ngo?.phone)
+                              ? `· ${listing.claim.customer?.phone || listing.claim.ngo?.phone}`
                               : ''}
                           </span>
                           <button

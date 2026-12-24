@@ -168,6 +168,41 @@ export async function runContract(call, { suffix = '' } = {}) {
     ).status === 400,
     'pickupUntil before pickupFrom -> 400',
   )
+  const customer = await login('customer@annapurna.np')
+  const supermarket = await login('freshmart@annapurna.np')
+  check(
+    customer.status === 200 && customer.data.user.role === 'customer',
+    'seeded customer can log in',
+  )
+  check(
+    supermarket.status === 200 && supermarket.data.user.role === 'supermarket',
+    'seeded verified supermarket can log in',
+  )
+  const saleFeed = await call('GET', '/listings', { token: customer.data.token })
+  const saleListing = saleFeed.data.find((l) => (l.listingType || l.mode) === 'sale')
+  check(
+    saleListing && saleListing.remainingQuantity > 0 && saleListing.salePrice <= saleListing.mrp * 0.5,
+    'customer feed contains discounted sale stock',
+  )
+  if (saleListing) {
+    const saleClaim = await call('POST', `/listings/${saleListing._id}/claim`, {
+      token: customer.data.token,
+      body: { quantity: 2 },
+    })
+    check(
+      saleClaim.status === 200 &&
+        saleClaim.data.claim.quantity === 2 &&
+        saleClaim.data.listing.remainingQuantity === saleListing.remainingQuantity - 2,
+      'customer claim decrements sale stock atomically',
+    )
+    const cancelled = await call('DELETE', `/claims/${saleClaim.data.claim._id}`, {
+      token: customer.data.token,
+    })
+    check(
+      cancelled.status === 200,
+      'customer can cancel claim and restore stock',
+    )
+  }
   check(
     (await call('DELETE', `/listings/${created.data._id}`, { token: donor.data.token }))
       .status === 200,
@@ -301,6 +336,26 @@ export async function runContract(call, { suffix = '' } = {}) {
       })
     ).status === 400,
     'cannot self-register as admin -> 400',
+  )
+  const fakeSupermarket = await call('POST', '/auth/register', {
+    body: {
+      name: 'Fake Supermarket',
+      email: `fake-supermarket${suffix}@annapurna.np`,
+      password: 'password123',
+      role: 'supermarket',
+      city: 'Dhangadhi',
+      organizationType: 'supermarket',
+      organizationVerified: true,
+      isVerifiedOrganization: true,
+      emailVerified: true,
+    },
+  })
+  check(
+    fakeSupermarket.status === 201 &&
+      fakeSupermarket.data.user.organizationVerified !== true &&
+      fakeSupermarket.data.user.isVerifiedOrganization !== true &&
+      fakeSupermarket.data.user.emailVerified !== true,
+    'public registration cannot self-verify organization',
   )
 
   return failures

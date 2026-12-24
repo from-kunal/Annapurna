@@ -67,11 +67,11 @@ export default function Feed() {
       .sort(SORTS[sort] || SORTS.soonest)
   }, [feed, category, search, sort])
 
-  async function handleClaim(listing) {
+  async function handleClaim(listing, quantity) {
     setClaimingId(listing._id)
     try {
-      await dispatch(claimListing(listing._id)).unwrap()
-      toast(`Claimed ${listing.title}! See it under My Claims 🚚`)
+      await dispatch(claimListing({ listingId: listing._id, quantity })).unwrap()
+      toast(`Claimed ${quantity} ${listing.unit || 'items'} of ${listing.title}! See it under My Claims 🚚`)
     } catch (message) {
       toast(message || 'Could not claim this listing.', 'error')
     } finally {

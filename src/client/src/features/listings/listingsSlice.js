@@ -57,9 +57,11 @@ export const createListing = createAsyncThunk(
 // POST /api/listings/:id/claim  ->  { listing, claim }
 export const claimListing = createAsyncThunk(
   'listings/claimListing',
-  async (listingId, { rejectWithValue }) => {
+  async ({ listingId, quantity }, { rejectWithValue }) => {
     try {
-      const { data } = await api.post(`/listings/${listingId}/claim`)
+      const { data } = await api.post(`/listings/${listingId}/claim`, {
+        quantity,
+      })
       return data
     } catch (error) {
       return rejectWithValue(apiMessage(error, 'Could not claim this listing.'))
@@ -158,10 +160,25 @@ const listingsSlice = createSlice({
       })
       .addCase(claimListing.fulfilled, (state, action) => {
         state.actionStatus = 'succeeded'
-        // instant UI: swap the claimed card out of the feed, no refetch
-        state.feed = state.feed.filter(
-          (listing) => listing._id !== action.payload.listing._id,
+        const remaining = Number(
+          action.payload.listing.remainingQuantity ??
+            action.payload.listing.quantity ??
+            0,
         )
+        // Remove fully claimed stock; keep partial claims live with remaining quantity.
+        state.feed = remaining <= 0
+          ? state.feed.filter(
+              (listing) => listing._id !== action.payload.listing._id,
+            )
+          : state.feed.map((listing) =>
+              listing._id === action.payload.listing._id
+                ? {
+                    ...listing,
+                    remainingQuantity: remaining,
+                    status: action.payload.listing.status,
+                  }
+                : listing,
+            )
       })
       .addCase(claimListing.rejected, (state, action) => {
         state.actionStatus = 'failed'

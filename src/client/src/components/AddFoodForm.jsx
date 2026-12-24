@@ -39,12 +39,22 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
     city: profileCity,
     pickupFrom: toTime(Date.now() + 60 * 60_000),
     pickupUntil: toTime(Date.now() + 120 * 60_000),
+    mode: 'donation',
+    mrp: '',
+    salePrice: '',
+    expiry: '',
   }))
 
   function update(field) {
     return (event) => {
       const value = event.target.value
-      const next = { ...form, [field]: value }
+      const next = {
+        ...form,
+        [field]: value,
+        ...(field === 'mode' && value === 'sale' && form.category === 'cooked'
+          ? { category: 'packaged' }
+          : {}),
+      }
       setForm(next)
       onChange?.(next)
     }
@@ -73,6 +83,12 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
       city: compact ? profileCity : form.city,
       pickupFrom: from.toISOString(),
       pickupUntil: until.toISOString(),
+      mode: form.mode,
+      mrp: form.mode === 'sale' ? Number(form.mrp) : null,
+      salePrice: form.mode === 'sale' ? Number(form.salePrice) : null,
+      expiry: form.expiry ? new Date(`${form.expiry}T23:59:00`).toISOString() : null,
+      remainingQuantity: Number(form.quantity),
+      productCategory: form.mode === 'sale' ? 'products' : null,
     }
 
     try {
@@ -84,6 +100,9 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
         description: '',
         quantity: '',
         pickupAddress: '',
+        mrp: '',
+        salePrice: '',
+        expiry: '',
       }))
       onPosted?.(payload)
     } catch {
@@ -107,10 +126,12 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
             : 'font-display text-[22px] font-semibold text-forest'
         }
       >
-        Post surplus food
+        {user?.role === 'supermarket' ? 'Post supermarket product' : 'Post surplus food'}
       </h3>
       <p className={compact ? 'mb-4 text-xs text-muted' : 'mb-5 text-xs text-muted'}>
-        Goes live on the NGO feed instantly.
+        {user?.role === 'supermarket'
+          ? 'Donate or sell remaining grocery products to customers and NGOs.'
+          : 'Goes live on the NGO feed instantly.'}
         {compact ? ` Posting from 📍 ${profileCity}.` : ''}
       </p>
 
@@ -150,6 +171,94 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
         </div>
       )}
 
+      {user?.role === 'supermarket' ? (
+        <div className="mb-4">
+          <label className="field-label" htmlFor={`${variant}-mode`}>
+            Listing mode *
+          </label>
+          <select
+            id={`${variant}-mode`}
+            className="field-input"
+            value={form.mode}
+            onChange={update('mode')}
+          >
+            <option value="donation">Donation</option>
+            <option value="sale">For sale</option>
+          </select>
+        </div>
+      ) : null}
+
+      {form.mode === 'sale' ? (
+        <>
+        <div className="mb-4 grid gap-3 sm:grid-cols-3">
+          <div>
+            <label className="field-label" htmlFor={`${variant}-mrp`}>
+              MRP *
+            </label>
+            <input
+              id={`${variant}-mrp`}
+              type="number"
+              min="1"
+              required
+              className="field-input"
+              placeholder="200"
+              value={form.mrp}
+              onChange={update('mrp')}
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor={`${variant}-salePrice`}>
+              Sale price *
+            </label>
+            <input
+              id={`${variant}-salePrice`}
+              type="number"
+              min="0"
+              max={form.mrp ? Number(form.mrp) / 2 : undefined}
+              required
+              className="field-input"
+              placeholder="100"
+              value={form.salePrice}
+              onChange={update('salePrice')}
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor={`${variant}-expiry`}>
+              Expiry *
+            </label>
+            <input
+              id={`${variant}-expiry`}
+              type="date"
+              required
+              className="field-input"
+              value={form.expiry}
+              onChange={update('expiry')}
+            />
+          </div>
+        </div>
+        {Number(form.mrp) > 0 && Number(form.salePrice) >= 0 ? (
+          <div className="mb-4 rounded-[10px] bg-saffron-lt px-3 py-2 text-[12px] font-bold text-saffron-dk">
+            {Number(form.salePrice) === Number(form.mrp) / 2
+              ? 'Great value: this product is 50% of MRP.'
+              : `${Math.max(0, Math.round((1 - Number(form.salePrice) / Number(form.mrp)) * 100))}% below MRP`}
+          </div>
+        ) : null}
+        </>
+      ) : (
+        <div className="mb-4">
+          <label className="field-label" htmlFor={`${variant}-expiry`}>
+            Expiry / best before
+          </label>
+          <input
+            id={`${variant}-expiry`}
+            type="date"
+            className="field-input"
+            value={form.expiry}
+            onChange={update('expiry')}
+          />
+        </div>
+      )}
+
       <div className={compact ? 'mb-3.5 flex gap-2.5' : 'mb-4 grid gap-3 sm:grid-cols-2'}>
         <div className={compact ? 'flex-1' : undefined}>
           <label className="field-label" htmlFor={`${variant}-category`}>
@@ -161,7 +270,9 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
             value={form.category}
             onChange={update('category')}
           >
-            {CATEGORIES.map((item) => (
+            {CATEGORIES.filter(
+              (item) => form.mode === 'sale' ? item.value !== 'cooked' : true,
+            ).map((item) => (
               <option key={item.value} value={item.value}>
                 {item.emoji} {item.label}
               </option>

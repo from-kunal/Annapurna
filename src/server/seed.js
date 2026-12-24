@@ -32,12 +32,15 @@ async function seed() {
     { key: 'sahara', name: 'Priya Chaudhary', email: 'sahara@annapurna.np', role: 'ngo', orgName: 'Sahara Sewa Samaj', city: 'Dhangadhi', phone: '+977-9812345678' },
     { key: 'hope', name: 'Deepak Rawal', email: 'hope@annapurna.np', role: 'ngo', orgName: 'Hope Nepal Foundation', city: 'Dhangadhi', phone: '+977-9812345679' },
     { key: 'foodbank', name: 'Anita Kumari', email: 'foodbank@annapurna.np', role: 'ngo', orgName: 'Sudurpashchim Food Bank', city: 'Dhangadhi', phone: '+977-9812345680' },
+    { key: 'customer', name: 'Sita Sharma', email: 'customer@annapurna.np', role: 'customer', organizationType: 'individual', orgName: 'Sita Sharma', city: 'Dhangadhi', phone: '+977-9812345681', emailVerified: true },
+    { key: 'supermarket', name: 'Amit Bhandari', email: 'freshmart@annapurna.np', role: 'supermarket', organizationType: 'supermarket', organizationVerified: true, isVerifiedOrganization: true, emailVerified: true, orgName: 'FreshMart Dhangadhi', city: 'Dhangadhi', phone: '+977-9812345682' },
   ]
   const users = await User.insertMany(userRows.map(({ key, ...user }) => ({ ...user, password })))
   const user = Object.fromEntries(users.map((doc, index) => [userRows[index].key, doc]))
 
   const listingRows = [
     // ── live on the feed right now ──
+    { key: 'lst_sale_001', title: 'Fresh milk packs', description: 'Unopened, chilled milk packs close to expiry.', category: 'dairy', quantity: 20, remainingQuantity: 20, unit: 'packs', pickupAddress: 'FreshMart Dhangadhi, Main Road', city: 'Dhangadhi', pickupFrom: at(30 * MIN), pickupUntil: at(150 * MIN), donor: 'supermarket', listingType: 'sale', expiresAt: at(36 * HOUR), productCategory: 'products', productCondition: 'sealed', mrp: 120, salePrice: 60 },
     { key: 'lst_001', title: '30 Dal Bhat Tarkari Sets', description: 'Freshly cooked dal, bhat, aloo tarkari and achar. Packed in steel containers.', category: 'cooked', quantity: 30, unit: 'meals', pickupAddress: 'Hospital Road, Dhangadhi-4', city: 'Dhangadhi', pickupFrom: at(20 * MIN), pickupUntil: at(80 * MIN), donor: 'hotel' },
     { key: 'lst_002', title: '18 Fresh Sel Roti', description: 'Made this morning, no preservatives. Best eaten today.', category: 'bakery', quantity: 18, unit: 'pieces', pickupAddress: 'Station Road, Dhangadhi-2', city: 'Dhangadhi', pickupFrom: at(40 * MIN), pickupUntil: at(130 * MIN), donor: 'bakery' },
     { key: 'lst_003', title: '24 Sealed Chiura Packs', description: 'Beaten rice with fresh curd, sealed and ready to serve.', category: 'packaged', quantity: 24, unit: 'packs', pickupAddress: 'Main Bazaar, Dhangadhi-1', city: 'Dhangadhi', pickupFrom: at(60 * MIN), pickupUntil: at(200 * MIN), donor: 'pahuna' },

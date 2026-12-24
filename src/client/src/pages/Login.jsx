@@ -8,6 +8,8 @@ import { ROLE_HOME } from '../lib/constants'
 const DEMO_ACCOUNTS = [
   { role: 'NGO', email: 'sahara@annapurna.np' },
   { role: 'Donor', email: 'hotel@annapurna.np' },
+  { role: 'Customer', email: 'customer@annapurna.np' },
+  { role: 'Supermarket', email: 'freshmart@annapurna.np' },
   { role: 'Admin', email: 'admin@annapurna.np' },
 ]
 
