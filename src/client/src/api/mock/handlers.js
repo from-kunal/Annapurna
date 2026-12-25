@@ -17,7 +17,14 @@ const nowIso = () => new Date().toISOString()
 
 const safeUser = (u) => {
   if (!u) return null
-  const { password, ...rest } = u
+  const {
+    password,
+    emailVerificationCode,
+    emailVerificationExpiresAt,
+    emailVerificationSentAt,
+    emailVerificationAttempts,
+    ...rest
+  } = u
   // Contract guarantees both timestamps on every user payload.
   return { ...rest, updatedAt: rest.updatedAt || rest.createdAt }
 }
@@ -62,19 +69,22 @@ function authorize(request, ...roles) {
   return { user }
 }
 
+function listingWindowClosed(listing, now = Date.now()) {
+  const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+  const deadline = sale ? listing.expiresAt || listing.expiry : listing.pickupUntil
+  const timestamp = new Date(deadline).getTime()
+  return !Number.isFinite(timestamp) || timestamp < now
+}
+
 /** available -> expired once the pickup window closes. */
 function sweepExpired() {
   const now = Date.now()
   let changed = false
   for (const listing of db.listings) {
     const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
-    const deadline = sale
-      ? (listing.expiresAt || listing.expiry)
-      : listing.pickupUntil
     if (
       listing.status === 'available' &&
-      deadline &&
-      new Date(deadline).getTime() < now
+      listingWindowClosed(listing, now)
     ) {
       listing.status = 'expired'
       listing.updatedAt = nowIso()
@@ -174,6 +184,7 @@ export const handlers = [
       return fail('An account with this email already exists', 409)
     }
 
+    const verificationCode = String(Math.floor(100000 + Math.random() * 900000))
     const user = {
       _id: newId('usr'),
       name,
@@ -187,12 +198,84 @@ export const handlers = [
       organizationVerified,
       isVerifiedOrganization,
       emailVerified,
+      emailVerificationCode: verificationCode,
+      emailVerificationExpiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      emailVerificationSentAt: nowIso(),
+      emailVerificationAttempts: 0,
       createdAt: nowIso(),
     }
     db.users.push(user)
     save()
 
-    return json({ token: sign(user), user: safeUser(user) }, 201)
+    return json({
+      message: 'Account created. Enter the demo code to verify your email.',
+      email,
+      demoVerificationCode: verificationCode,
+    }, 201)
+  }),
+
+  // ── POST /api/auth/verify-email ────────────────────────────────────────
+  http.post('/api/auth/verify-email', async ({ request }) => {
+    await delay(LATENCY)
+    const body = await request.json().catch(() => ({}))
+    const email = String(body.email || '').trim().toLowerCase()
+    const code = String(body.code || '').trim()
+    const user = db.users.find((item) => item.email === email)
+
+    if (
+      !user ||
+      user.emailVerified ||
+      !user.emailVerificationExpiresAt ||
+      new Date(user.emailVerificationExpiresAt).getTime() <= Date.now()
+    ) {
+      return fail('This verification code is invalid or expired', 400)
+    }
+    if ((user.emailVerificationAttempts || 0) >= 5) {
+      return fail('Too many incorrect codes. Request a new verification code.', 429)
+    }
+    if (user.emailVerificationCode !== code) {
+      user.emailVerificationAttempts = (user.emailVerificationAttempts || 0) + 1
+      save()
+      return user.emailVerificationAttempts >= 5
+        ? fail('Too many incorrect codes. Request a new verification code.', 429)
+        : fail('This verification code is invalid or expired', 400)
+    }
+
+    user.emailVerified = true
+    delete user.emailVerificationCode
+    delete user.emailVerificationExpiresAt
+    delete user.emailVerificationSentAt
+    delete user.emailVerificationAttempts
+    save()
+    return json({ token: sign(user), user: safeUser(user) })
+  }),
+
+  // ── POST /api/auth/resend-verification ─────────────────────────────────
+  http.post('/api/auth/resend-verification', async ({ request }) => {
+    await delay(LATENCY)
+    const body = await request.json().catch(() => ({}))
+    const email = String(body.email || '').trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return fail('Enter a valid email address', 400)
+    }
+    const user = db.users.find((item) => item.email === email)
+    if (!user || user.emailVerified) {
+      return json({ message: 'If that account needs verification, a code has been sent.' })
+    }
+    if (Date.now() - new Date(user.emailVerificationSentAt).getTime() < 60_000) {
+      return fail('Please wait a minute before requesting another code.', 429)
+    }
+
+    const verificationCode = String(Math.floor(100000 + Math.random() * 900000))
+    user.emailVerificationCode = verificationCode
+    user.emailVerificationExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    user.emailVerificationSentAt = nowIso()
+    user.emailVerificationAttempts = 0
+    save()
+    return json({
+      message: 'A new demo code is ready.',
+      demoVerificationCode: verificationCode,
+    })
   }),
 
   // ── POST /api/auth/login ───────────────────────────────────────────────
@@ -205,6 +288,9 @@ export const handlers = [
     const user = db.users.find((u) => u.email === email)
     if (!user || user.password !== password) {
       return fail('Invalid email or password', 401)
+    }
+    if (!user.emailVerified) {
+      return fail('Please verify your email before logging in', 403)
     }
 
     return json({ token: sign(user), user: safeUser(user) })
@@ -256,16 +342,19 @@ export const handlers = [
     const description = String(body.description || '').trim()
     const category = body.category
     const quantity = Number(body.quantity)
-    const unit = String(body.unit || 'meals').trim() || 'meals'
+    const mode = body.listingType || body.mode || body.listingMode || 'donation'
+    const defaultUnit = mode === 'sale' ? 'pieces' : 'meals'
+    const unit = String(body.unit || defaultUnit).trim() || defaultUnit
     const pickupAddress = String(body.pickupAddress || '').trim()
     const city = String(body.city || '').trim()
     const from = new Date(body.pickupFrom)
     const until = new Date(body.pickupUntil)
-    const mode = body.mode || body.listingMode || 'donation'
     const mrp = body.mrp === '' || body.mrp == null ? null : Number(body.mrp)
     const salePrice =
       body.salePrice === '' || body.salePrice == null ? null : Number(body.salePrice)
-    const expiryDate = body.expiry ? new Date(body.expiry) : null
+    const expiryDate = body.expiresAt || body.expiry
+      ? new Date(body.expiresAt || body.expiry)
+      : null
     const expiry = expiryDate && !Number.isNaN(expiryDate.getTime())
       ? expiryDate.toISOString()
       : null
@@ -291,8 +380,11 @@ export const handlers = [
     if (mode === 'sale' && (!Number.isFinite(mrp) || !Number.isFinite(salePrice))) {
       return fail('MRP and sale price are required for sale listings', 400)
     }
-    if (mode === 'sale' && salePrice < 0) {
-      return fail('Sale price must be 0 or greater', 400)
+    if (mode === 'sale' && mrp <= 0) {
+      return fail('MRP must be greater than 0', 400)
+    }
+    if (mode === 'sale' && salePrice <= 0) {
+      return fail('Sale price must be greater than 0', 400)
     }
     if (!Number.isFinite(remainingQuantity) || remainingQuantity <= 0 || remainingQuantity > quantity) {
       return fail('Remaining quantity must be greater than 0 and not exceed quantity', 400)
@@ -301,19 +393,22 @@ export const handlers = [
       return fail('Expiry date is invalid', 400)
     }
     if (mode === 'sale') {
-      if (user.role !== 'supermarket' && !['supermarket', 'grocery'].includes(user.organizationType)) {
-        return fail('Only verified supermarket or grocery organizations can create sale listings', 400)
+      if (user.role !== 'supermarket') {
+        return fail('Only supermarkets can create sale listings', 400)
       }
       if (!user.organizationVerified && !user.isVerifiedOrganization) {
-        return fail('Only verified supermarket or grocery organizations can create sale listings', 400)
+        return fail('Only verified supermarkets can create sale listings', 400)
       }
       if (category === 'cooked') {
         return fail('Sales must be products or household items, not cooked food', 400)
       }
+      if (unit.trim().toLowerCase() === 'meals') {
+        return fail('Sale listings must use a product quantity unit, not meals', 400)
+      }
       if (!['products', 'household'].includes(productCategory)) {
         return fail('Sales must be products or household items, not cooked food', 400)
       }
-      if (mrp <= 0 || salePrice > mrp * 0.5) {
+      if (salePrice > mrp * 0.5) {
         return fail('Sale price must be at most 50 percent of MRP', 400)
       }
       if (!expiry) return fail('Sale expiry date is required', 400)
@@ -354,7 +449,20 @@ export const handlers = [
     db.listings.unshift(listing)
     save()
 
-    return json(populateDonor(listing), 201)
+    const response = populateDonor(listing)
+    if (mode === 'donation') {
+      response.notification = {
+        status: 'mocked',
+        recipientCount: db.users.filter(
+          (candidate) =>
+            candidate.role === 'ngo' &&
+            candidate.city === listing.city &&
+            candidate.emailVerified,
+        ).length,
+        sentCount: 0,
+      }
+    }
+    return json(response, 201)
   }),
 
   // ── GET /api/listings/mine ─────────────────────────────────────────────
@@ -369,16 +477,18 @@ export const handlers = [
       .filter((l) => l.donor === user._id)
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
       .map((listing) => {
-        const claim = db.claims.find((c) => c.listing === listing._id)
+        const claims = db.claims
+          .filter((c) => c.listing === listing._id)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .map((claim) => ({
+            ...claim,
+            ngo: publicUser(db.users.find((u) => u._id === claim.ngo)),
+            customer: publicUser(db.users.find((u) => u._id === claim.customer)),
+          }))
         return {
           ...listing,
-          claim: claim
-            ? {
-                ...claim,
-                ngo: publicUser(db.users.find((u) => u._id === claim.ngo)),
-                customer: publicUser(db.users.find((u) => u._id === claim.customer)),
-              }
-            : null,
+          claim: claims[0] || null,
+          claims,
         }
       })
 
@@ -430,7 +540,7 @@ export const handlers = [
       quantity,
       status: 'pending',
       donorConfirmed: false,
-      ngoConfirmed: user.role === 'ngo',
+      ngoConfirmed: false,
       sellerConfirmed: false,
       customerConfirmed: false,
       pickedUpAt: null,
@@ -448,28 +558,36 @@ export const handlers = [
     await delay(LATENCY)
     const { user, error } = authorize(request, 'donor', 'supermarket', 'ngo', 'customer')
     if (error) return error
+    const body = await request.json().catch(() => ({}))
 
     const listing = db.listings.find((l) => l._id === params.id)
     if (!listing) return fail('Listing not found', 404)
-    const claim = db.claims.find(
-      (c) => c.listing === listing._id && c.status === 'pending',
-    )
-    if (!claim) return fail('No pending claim found for this listing', 400)
+    const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+    if (sale && !body.claimId) {
+      return fail('A valid claimId is required for sale pickup confirmation', 400)
+    }
+    const claim = sale
+      ? db.claims.find((c) => c._id === body.claimId && c.listing === listing._id)
+      : db.claims.find((c) => c.listing === listing._id && c.status === 'pending')
+    if (!claim) {
+      return sale
+        ? fail('Claim not found', 404)
+        : fail('No pending claim found for this listing', 400)
+    }
+    if (claim.status !== 'pending') {
+      return fail('This claim is not awaiting pickup', 400)
+    }
     const isSeller = listing.donor === user._id
     const isClaimant =
       claim.ngo === user._id ||
       claim.customer === user._id ||
       claim.claimant === user._id
     if (!isSeller && !isClaimant) return fail('Not allowed', 403)
-    if (listing.status !== 'claimed' && listing.remainingQuantity === 0) {
-      return fail('This listing is not awaiting pickup', 400)
-    }
-    const sale = (listing.listingType || listing.mode || listing.listingMode) === 'sale'
     if (sale) {
       if (isSeller) {
         claim.sellerConfirmed = true
         claim.donorConfirmed = true
-      } else if (user.role === 'customer') {
+      } else if (user.role === 'customer' && claim.customer === user._id) {
         claim.customerConfirmed = true
         claim.ngoConfirmed = true
       } else {
@@ -478,26 +596,26 @@ export const handlers = [
       if (claim.sellerConfirmed && claim.customerConfirmed) {
         claim.status = 'completed'
         claim.pickedUpAt = nowIso()
-        if (Number(listing.remainingQuantity ?? listing.quantity) === 0) {
-          listing.status = 'picked_up'
-        }
+      }
+      const hasPendingClaims = db.claims.some(
+        (row) => row.listing === listing._id && row.status === 'pending' && row._id !== claim._id,
+      )
+      if (Number(listing.remainingQuantity ?? listing.quantity) === 0) {
+        listing.status = hasPendingClaims || claim.status === 'pending' ? 'claimed' : 'picked_up'
+      } else {
+        listing.status = listingWindowClosed(listing) ? 'expired' : 'available'
       }
     } else {
-      if (isSeller) {
-        claim.sellerConfirmed = true
-        claim.donorConfirmed = true
-      } else if (user.role === 'ngo') {
-        claim.ngoConfirmed = true
-      } else {
-        return fail('Not allowed', 403)
+      if (listing.status !== 'claimed') {
+        return fail('This listing is not awaiting pickup', 400)
       }
-      if (claim.sellerConfirmed && claim.ngoConfirmed) {
-        claim.status = 'completed'
-        claim.pickedUpAt = nowIso()
-        if (Number(listing.remainingQuantity ?? listing.quantity) === 0) {
-          listing.status = 'picked_up'
-        }
-      }
+      if (!isSeller) return fail('Not allowed', 403)
+      claim.sellerConfirmed = true
+      claim.donorConfirmed = true
+      claim.ngoConfirmed = true
+      claim.status = 'completed'
+      claim.pickedUpAt = nowIso()
+      listing.status = 'picked_up'
     }
     listing.updatedAt = nowIso()
     claim.updatedAt = nowIso()
@@ -522,6 +640,18 @@ export const handlers = [
     if (listing.donor !== user._id) return fail('Not allowed', 403)
     if (listing.status !== 'available') {
       return fail('Only available listings can be cancelled', 400)
+    }
+
+    const claims = db.claims.filter((c) => c.listing === listing._id)
+    if (claims.some((claim) => claim.status === 'pending')) {
+      return fail('Listings with pending reservations cannot be cancelled', 400)
+    }
+    if ((listing.listingType || listing.mode || listing.listingMode) === 'sale' && claims.length > 0) {
+      listing.remainingQuantity = 0
+      listing.status = 'cancelled'
+      listing.updatedAt = nowIso()
+      save()
+      return json({ message: 'Listing cancelled', id: listing._id })
     }
 
     db.listings.splice(index, 1)
@@ -564,15 +694,18 @@ export const handlers = [
     if (claim.status !== 'pending') {
       return fail('Only pending claims can be cancelled', 400)
     }
+    if (claim.donorConfirmed || claim.ngoConfirmed || claim.sellerConfirmed || claim.customerConfirmed) {
+      return fail('A confirmed pickup cannot be cancelled', 400)
+    }
     const listing = db.listings.find((l) => l._id === claim.listing)
     if (!listing) return fail('Listing not found', 404)
     claim.status = 'cancelled'
     claim.updatedAt = nowIso()
     if ((listing.listingType || listing.mode || listing.listingMode) === 'sale') {
       listing.remainingQuantity = Number(listing.remainingQuantity ?? listing.quantity) + Number(claim.quantity || 1)
-      listing.status = 'available'
+      listing.status = listingWindowClosed(listing) ? 'expired' : 'available'
     } else {
-      listing.status = 'available'
+      listing.status = listingWindowClosed(listing) ? 'expired' : 'available'
     }
     listing.updatedAt = nowIso()
     save()
@@ -671,7 +804,14 @@ export const handlers = [
     const activity = []
     for (const listing of db.listings) {
       const donor = db.users.find((u) => u._id === listing.donor)
-      if (listing.status === 'expired') {
+      if (listing.status === 'cancelled') {
+        activity.push({
+          id: `act_cancel_${listing._id}`,
+          type: 'cancelled',
+          message: `${donor?.orgName || donor?.name || 'Donor'} cancelled remaining stock of ${listing.title}`,
+          at: listing.updatedAt,
+        })
+      } else if (listing.status === 'expired') {
         activity.push({
           id: `act_exp_${listing._id}`,
           type: 'expired',

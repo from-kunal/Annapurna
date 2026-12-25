@@ -11,7 +11,7 @@ architecture notes.
 - Stack assumed: Node + Express + Mongoose + JWT, MongoDB Atlas.
 - Mock implementation of every endpoint lives in
   `src/client/src/api/mock/handlers.js` and is verified by `npm run test:mock`
-  (42 checks). Use it as executable documentation.
+  (59 checks). Use it as executable documentation.
 
 ---
 
@@ -39,7 +39,7 @@ origin and send `Authorization`.
 
 ## 2. Authentication
 
-`POST /auth/login` and `POST /auth/register` return:
+`POST /auth/login` and `POST /auth/verify-email` return:
 
 ```json
 {
@@ -69,7 +69,8 @@ Rules:
   the stored user object. Do not add a dependency on `/auth/me`.
 - Missing/invalid token → `401 { "message": "Please log in" }` or
   `{ "message": "Session expired" }`.
-- Wrong role → `403 { "message": "Not allowed" }`.
+- Wrong role → `403 { "message": "Not allowed" }`; unverified email also
+  returns `403` at login.
 
 Two middlewares, exactly as in the spec:
 
@@ -108,6 +109,8 @@ toast. Do not return `{ error: ... }`, arrays, or HTML.
 | 403 | Authenticated but wrong role or not the owner |
 | 404 | Resource not found |
 | 409 | Conflict — listing already claimed, email already registered |
+| 429 | Verification request cooldown or too many incorrect codes |
+| 503 | Email delivery unavailable |
 | 500 | Unexpected server error |
 
 ---
@@ -117,7 +120,7 @@ toast. Do not return `{ error: ... }`, arrays, or HTML.
 ```
 users.role          donor | ngo | customer | supermarket | admin
 listings.category   cooked | raw | packaged | bakery | dairy
-listings.status     available | claimed | picked_up | expired
+listings.status     available | claimed | picked_up | expired | cancelled
 claims.status       pending | completed | cancelled
 listings.listingType donation | sale
 listings.productCategory products | household
@@ -206,9 +209,10 @@ A `Listing` with `donor` replaced by a `PublicUser` object:
 
 `pickedUpAt` is `null` until the donor confirms pickup, then an ISO string.
 
-### ClaimWithNgo (used inside `/listings/mine`)
+### ClaimWithParticipant (used inside `/listings/mine`)
 
-`Claim` + `ngo: PublicUser`.
+`Claim` + populated `ngo` or `customer` (`PublicUser`), depending on the
+listing type.
 
 ---
 
@@ -230,13 +234,13 @@ Request:
 }
 ```
 
-- `role` must be `donor` or `ngo`. **`admin` must be rejected with 400** —
-  admins are seeded, never self-registered.
+- `role` must be `donor`, `ngo`, `customer`, or `supermarket`. **`admin` must
+  be rejected with 400** — admins are seeded, never self-registered.
 - `password` min 6 characters, bcrypt-hashed before saving.
 - `email` lowercased, unique.
 - `role` may be `donor`, `ngo`, `customer`, or `supermarket`.
-- Optional organisation fields: `organizationType`, `organizationVerified`,
-  `isVerifiedOrganization`, and `emailVerified`.
+- Optional organisation field: `organizationType`. Verification flags are
+  server-managed and ignored when sent by a public client.
 - `orgName` — required in the client for kitchens and NGOs; optional for a
   donor posting one-off event surplus. It is the name shown on listing cards.
   If missing or blank, default it to `name` so an individual host can register
@@ -244,7 +248,9 @@ Request:
 - `city` required.
 - `phone` optional.
 
-Responses: `201 { token, user }` · `400` validation · `409` email exists.
+Responses: `201 { message, email }` (no session yet) · `400` validation ·
+`409` email exists · `503` email delivery unavailable. A six-digit code is sent
+through Gmail SMTP and expires after 15 minutes.
 
 ---
 
@@ -252,31 +258,41 @@ Responses: `201 { token, user }` · `400` validation · `409` email exists.
 
 Request: `{ "email": "hotel@annapurna.np", "password": "password123" }`
 
-Responses: `200 { token, user }` · `401 { "message": "Invalid email or password" }`.
+Responses: `200 { token, user }` · `401 { "message": "Invalid email or password" }` ·
+`403 { "message": "Please verify your email before logging in" }`.
+
+### 6.2.1 `POST /auth/verify-email` — public
+
+Request: `{ "email": "new@example.com", "code": "123456" }`.
+The code is single-use, expires after 15 minutes, is stored hashed, and permits
+at most five incorrect attempts before a new code is required.
+
+Responses: `200 { token, user }` · `400` invalid or expired code · `429` too many
+incorrect attempts. A successful
+verification marks the user email verified and starts their session.
+
+### 6.2.2 `POST /auth/resend-verification` — public
+
+Request: `{ "email": "new@example.com" }`. Codes can be resent no more than once
+per minute. Unknown addresses receive a generic success response.
+
+Responses: `200 { message }` · `400` invalid email · `429` resend cooldown ·
+`503` email delivery unavailable.
 
 ---
 
-### 6.3 `GET /listings?city=Dhangadhi&category=cooked` — NGO only
+### 6.3 `GET /listings?city=Dhangadhi&category=cooked` — NGO and customer
 
 Returns a **bare array** (not `{ listings: [...] }`).
 
-Server-side query:
+NGOs receive available donations whose pickup window is open. Customers receive
+available sale listings with stock remaining and an unexpired `expiresAt`.
+Both feeds support optional `city` and `category` filters and populate the
+donor.
 
-```js
-Listing.find({
-  status: 'available',
-  pickupUntil: { $gte: new Date() },
-  ...(city ? { city } : {}),
-  ...(category ? { category } : {}),
-})
-  .sort({ pickupUntil: 1 })
-  .populate('donor', 'name orgName city phone role')
-```
-
-- `city` and `category` are optional query params.
-- Must never return `claimed`, `picked_up` or `expired` rows.
-- Sweep expired listings first (`available` + `pickupUntil < now` →
-  `expired`), so a stale row can never appear.
+- The response never includes `claimed`, `picked_up`, `expired` or `cancelled`
+  rows.
+- Sweep expired listings first so a stale row can never appear.
 - `category=all` may be sent; treat it as “no filter”.
 - Response items are `ListingWithDonor`.
 
@@ -287,7 +303,7 @@ Listing.find({
 
 ---
 
-### 6.4 `POST /listings` — donor only
+### 6.4 `POST /listings` — donor or supermarket
 
 Request:
 
@@ -318,20 +334,41 @@ Validation, in this order (return the first failure with 400):
 `donor` is taken from `req.user.id` — never from the body.
 `status` is forced to `available`. `unit` defaults to `meals`.
 
-Response: `201 ListingWithDonor`.
+Response: `201 ListingWithDonor`. Donation responses include a `notification`
+object:
+
+```json
+{
+  "status": "sent",
+  "recipientCount": 4,
+  "sentCount": 4
+}
+```
+
+Only email-verified users with role `ngo` and the exact same `city` as the
+listing are notified; the app has no distance data, so same-city is its
+definition of nearby. Sale listings do not send alerts. Recipients are BCC'd
+to protect their email addresses. Notification status is `sent`, `partial`,
+`failed`, or `no_recipients`; the mock uses `mocked` and never sends mail.
+`sentCount` is the number accepted by the SMTP provider, not a guarantee of
+inbox delivery. The listing is saved before email is attempted and remains
+successful (`201`) if notification delivery fails.
 
 Sale listings use `listingType: "sale"` (legacy aliases `mode` /
-`listingMode` are accepted). Sellers must have role `supermarket` or a
-verified `supermarket` / `grocery` organization. Sales require
+`listingMode` are accepted). Sellers must have role `supermarket` and a
+verified organization. Sales require
 `productCategory: "products" | "household"`, must not use the cooked category,
 `mrp > 0`, `salePrice > 0`, and `salePrice <= 0.5 * mrp`.
+`unit` defaults to `pieces` for sale listings and cannot be `meals`.
 `expiresAt` must be at least tomorrow and no more than 90 days from now.
 
 ---
 
-### 6.5 `GET /listings/mine` — donor only
+### 6.5 `GET /listings/mine` — donor or supermarket
 
-Returns the caller's listings, newest first, each with its claim attached:
+Returns the caller's listings, newest first, with all associated claims
+populated. `claim` remains as a compatibility alias for the newest claim;
+`claims` is the authoritative array for sale reservations:
 
 ```json
 [
@@ -354,19 +391,33 @@ Returns the caller's listings, newest first, each with its claim attached:
         "phone": "+977-9812345678",
         "role": "ngo"
       }
-    }
+    },
+    "claims": [
+      {
+        "_id": "clm_001",
+        "listing": "lst_009",
+        "status": "pending",
+        "quantity": 2,
+        "customer": {
+          "_id": "usr_customer_1",
+          "name": "Sita Sharma",
+          "orgName": "Sita Sharma",
+          "role": "customer"
+        }
+      }
+    ]
   }
 ]
 ```
 
-- `claim` is `null` when nobody has claimed the listing.
-- The donor dashboard renders `claim.ngo.orgName` and `claim.ngo.phone`
-  (“🤝 Hope Food Bank · +977-…”) and the **Confirm Pickup** button only when
-  `status === 'claimed'`.
+- `claim` is `null` and `claims` is empty when nobody has claimed the listing.
+- For donations, the donor dashboard renders `claim.ngo` and confirms pickup
+  when the listing is `claimed`. For sales, it renders each customer in
+  `claims` and offers a separate confirmation for each pending reservation.
 
 ---
 
-### 6.6 `POST /listings/:id/claim` — NGO only
+### 6.6 `POST /listings/:id/claim` — NGO or customer
 
 Response: `200 { "listing": ListingWithDonor, "claim": Claim }`
 
@@ -388,28 +439,36 @@ instantly — no refetch.
 For sale listings, customers claim with `{ "quantity": 2 }`. The claim must not
 exceed `remainingQuantity`; successful claims atomically decrement stock.
 Sale listings remain available while stock remains and become claimed at zero.
+Each customer reservation is a separate pending claim and is shown in
+`GET /listings/mine`.
 
 ### 6.6a `DELETE /claims/:id` — claimant only
 
 Cancels a pending claim and restores `quantity` to sale stock. Donation claims
-restore their listing to `available`.
+restore their listing to `available`. A claim cannot be cancelled after either
+party has confirmed pickup.
 
 ---
 
-### 6.7 `PATCH /listings/:id/complete` — donor owner only
+### 6.7 `PATCH /listings/:id/complete` — pickup confirmation
 
 Response: `200 { "listing": ListingWithDonor, "claim": Claim }`
 
-Rules:
+For donations, the listing owner confirms pickup without a request body. For
+sale reservations, the customer and seller each confirm the same reservation:
 
-- `404` unknown listing.
-- `403` if `listing.donor !== req.user.id` (`"Not allowed"`).
-- `400` if `listing.status !== 'claimed'`
-  (`"This listing is not awaiting pickup"`).
-- `400` if there is no `pending` claim for the listing.
-- On success: `listing.status = 'picked_up'`, `claim.status = 'completed'`,
-  `claim.pickedUpAt = new Date()`. This is the only transition that counts
-  toward the impact stats.
+```json
+{ "claimId": "clm_001" }
+```
+
+- A seller can confirm only claims on their own listing; a customer can confirm
+  only their own reservation.
+- Each sale reservation is completed independently once both confirmations
+  arrive. Its `pickedUpAt` is set then.
+- A sale listing stays `claimed` while stock is zero and any reservations are
+  pending; it becomes `picked_up` only after all reserved stock is collected.
+- Donation pickup is confirmed by the listing owner and sets the listing to
+  `picked_up`.
 
 ---
 
@@ -421,14 +480,14 @@ Rules:
 
 - `404` unknown listing.
 - `403` not the owner.
-- `400` if `status !== 'available'`
-  (`"Only available listings can be cancelled"`) — a claimed listing must be
-  completed or expire; it cannot be deleted out from under the NGO.
-- Hard-delete the listing and any claims referencing it.
+- `400` if `status !== 'available'` or a sale listing has pending reservations.
+- A sale listing with reservation history is closed with
+  `status = 'cancelled'` and its history is retained. A listing without sale
+  claim history is hard-deleted with any associated claims.
 
 ---
 
-### 6.9 `GET /claims/mine` — NGO only
+### 6.9 `GET /claims/mine` — NGO or customer
 
 Returns the caller's claims, newest first, with the listing populated:
 
@@ -524,7 +583,7 @@ Field rules:
 | `activeListings` | count of `available` and `pickupUntil >= now` |
 | `pickupsCompleted` | count of `picked_up` |
 | `totalDonors` / `totalNGOs` | counts of users by role |
-| `recentActivity` | newest 6 events, `type` ∈ `listing \| claim \| pickup \| expired` |
+| `recentActivity` | newest 6 events, `type` ∈ `listing \| claim \| pickup \| expired \| cancelled` |
 
 ⚠️ The original architecture doc's aggregation returns `topDonors[].donor` as
 an **array** because of `$lookup`. The client expects an **object** — add
@@ -573,8 +632,9 @@ or litres together as though they were portions.
 }
 ```
 
-- `topPosted` sums meal portions across all retained listings, regardless of
-  status. Cancelled listings are excluded because cancellation deletes them.
+- `topPosted` sums meal portions across retained donor listings, regardless of
+  status. Unclaimed cancellations are deleted; sale listings with reservation
+  history remain retained with `status = 'cancelled'`.
 - `topRescued` sums meal portions only for `picked_up` listings.
 - Rank ties share the same rank; the next rank is skipped (`1, 1, 3`).
 - Only public donor display fields may be returned. Never include email or
@@ -600,17 +660,19 @@ Wrong role → `403`; missing/invalid token → `401`.
 
 ## 7. Status-code matrix
 
-| Endpoint | 200/201 | 400 | 401 | 403 | 404 | 409 |
-|---|---|---|---|---|---|---|
-| `POST /auth/register` | 201 | ✓ | — | — | — | ✓ |
-| `POST /auth/login` | 200 | — | ✓ | — | — | — |
-| `GET /listings` | 200 | — | ✓ | ✓ (non-NGO) | — | — |
-| `POST /listings` | 201 | ✓ | ✓ | ✓ (non-donor) | — | — |
-| `GET /listings/mine` | 200 | — | ✓ | ✓ | — | — |
-| `POST /listings/:id/claim` | 200 | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `PATCH /listings/:id/complete` | 200 | ✓ | ✓ | ✓ | ✓ | — |
-| `DELETE /listings/:id` | 200 | ✓ | ✓ | ✓ | ✓ | — |
-| `GET /claims/mine` | 200 | — | ✓ | ✓ | — | — |
+| Endpoint | 200/201 | 400 | 401 | 403 | 404 | 409 | 429 | 503 |
+|---|---|---|---|---|---|---|---|---|
+| `POST /auth/register` | 201 | ✓ | — | — | — | ✓ | — | ✓ |
+| `POST /auth/login` | 200 | — | ✓ | ✓ (unverified email) | — | — | — | — |
+| `POST /auth/verify-email` | 200 | ✓ | — | — | — | — | — | — |
+| `POST /auth/resend-verification` | 200 | ✓ | — | — | — | — | ✓ | ✓ |
+| `GET /listings` | 200 | — | ✓ | ✓ (other roles) | — | — |
+| `POST /listings` | 201 | ✓ | ✓ | ✓ (other roles) | — | — |
+| `GET /listings/mine` | 200 | — | ✓ | ✓ (other roles) | — | — |
+| `POST /listings/:id/claim` | 200 | ✓ | ✓ | ✓ (other roles) | ✓ | ✓ |
+| `PATCH /listings/:id/complete` | 200 | ✓ | ✓ | ✓ (other roles) | ✓ | — |
+| `DELETE /listings/:id` | 200 | ✓ | ✓ | ✓ (other roles) | ✓ | — |
+| `GET /claims/mine` | 200 | — | ✓ | ✓ (other roles) | — | — |
 | `GET /stats` | 200 | — | — | — | — | — |
 | `GET /leaderboard` | 200 | — | — | — | — | — |
 | `GET /leaderboard/mine` | 200 | — | ✓ | ✓ | — | — |
@@ -623,8 +685,9 @@ Wrong role → `403`; missing/invalid token → `401`.
 |---|---|
 | `pages/Login.jsx` | `POST /auth/login` |
 | `pages/Register.jsx` | `POST /auth/register` |
+| `pages/VerifyEmail.jsx` | `POST /auth/verify-email` · `POST /auth/resend-verification` |
 | `pages/Feed.jsx` | `GET /listings?city=` · `POST /listings/:id/claim` |
-| `pages/MyClaims.jsx` | `GET /claims/mine` |
+| `pages/MyClaims.jsx` | `GET /claims/mine` · `PATCH /listings/:id/complete` · `DELETE /claims/:id` |
 | `pages/MyListings.jsx` | `GET /listings/mine` · `PATCH /listings/:id/complete` · `DELETE /listings/:id` |
 | `pages/AddListing.jsx` | `POST /listings` |
 | `pages/AdminDashboard.jsx` (`/admin`, `/leaderboard`) | `GET /stats` · `GET /leaderboard` |

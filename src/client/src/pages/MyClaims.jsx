@@ -23,9 +23,15 @@ export default function MyClaims() {
     if (!claim.listing?._id) return
     setConfirmingId(claim._id)
     try {
-      await dispatch(completeListing(claim.listing._id)).unwrap()
+      const result = await dispatch(
+        completeListing({ listingId: claim.listing._id, claimId: claim._id }),
+      ).unwrap()
       await dispatch(fetchMyClaims())
-      toast('Pickup confirmed.')
+      toast(
+        result.claim.status === 'completed'
+          ? 'Pickup confirmed.'
+          : 'Your confirmation was saved. Waiting for the seller to confirm pickup.',
+      )
     } catch (message) {
       toast(message || 'Could not confirm pickup.', 'error')
     } finally {
@@ -54,7 +60,7 @@ export default function MyClaims() {
     const completed = myClaims.filter((c) => c.status === 'completed').length
     const meals = myClaims
       .filter((c) => c.status === 'completed')
-      .reduce((sum, c) => sum + Number(c.listing?.quantity || 0), 0)
+      .reduce((sum, c) => sum + Number(c.quantity || c.listing?.quantity || 0), 0)
     return { pending, completed, meals }
   }, [myClaims])
 
@@ -100,7 +106,9 @@ export default function MyClaims() {
             <b className="block font-display text-2xl font-semibold text-forest">
               {summary.meals}
             </b>
-            <span className="text-[11px] font-semibold text-muted">MEALS COLLECTED</span>
+            <span className="text-[11px] font-semibold text-muted">
+              {user?.role === 'customer' ? 'ITEMS PICKED UP' : 'MEALS COLLECTED'}
+            </span>
           </div>
         </div>
 
@@ -148,6 +156,13 @@ export default function MyClaims() {
               const listing = claim.listing
               const category = CATEGORY_MAP[listing?.category] || { emoji: '🍽️', label: '' }
               const statusMeta = CLAIM_STATUS[claim.status] || CLAIM_STATUS.pending
+              const isSale =
+                (listing?.listingType || listing?.mode || listing?.listingMode) === 'sale'
+              const hasConfirmation =
+                claim.donorConfirmed ||
+                claim.ngoConfirmed ||
+                claim.sellerConfirmed ||
+                claim.customerConfirmed
 
               return (
                 <div key={claim._id} className="lrow">
@@ -213,7 +228,9 @@ export default function MyClaims() {
                           </span>
                         ) : null}
                         {claim.status === 'pending' &&
-                        (user?.role === 'customer' || user?.role === 'ngo') ? (
+                        user?.role === 'customer' &&
+                        isSale &&
+                        !claim.customerConfirmed ? (
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
@@ -223,15 +240,27 @@ export default function MyClaims() {
                             >
                               {confirmingId === claim._id ? 'Confirming…' : '✓ Confirm receipt'}
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => handleCancel(claim)}
-                              disabled={cancellingId === claim._id}
-                            >
-                              {cancellingId === claim._id ? 'Cancelling…' : 'Cancel claim'}
-                            </button>
                           </div>
+                        ) : null}
+                        {claim.status === 'pending' &&
+                        (user?.role === 'customer' || user?.role === 'ngo') &&
+                        !hasConfirmation ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => handleCancel(claim)}
+                            disabled={cancellingId === claim._id}
+                          >
+                            {cancellingId === claim._id ? 'Cancelling…' : 'Cancel claim'}
+                          </button>
+                        ) : null}
+                        {claim.status === 'pending' &&
+                        user?.role === 'customer' &&
+                        isSale &&
+                        claim.customerConfirmed ? (
+                          <span className="font-semibold text-muted">
+                            Waiting for the seller to confirm pickup
+                          </span>
                         ) : null}
                       </div>
                     ) : null}

@@ -26,7 +26,7 @@ const listingSchema = new mongoose.Schema(
     salePrice: { type: Number, min: 0, default: null },
     status: {
       type: String,
-      enum: ['available', 'claimed', 'picked_up', 'expired'],
+      enum: ['available', 'claimed', 'picked_up', 'expired', 'cancelled'],
       default: 'available',
     },
   },

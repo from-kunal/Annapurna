@@ -33,6 +33,7 @@ export const LISTING_STATUS = {
   claimed: { label: 'Claimed', className: 'st-claimed', bar: 'bar-amber' },
   picked_up: { label: 'Picked Up', className: 'st-picked_up', bar: 'bar-grey' },
   expired: { label: 'Expired', className: 'st-expired', bar: 'bar-red' },
+  cancelled: { label: 'Cancelled', className: 'st-cancelled', bar: 'bar-grey' },
 }
 
 // `claims.status` enum.

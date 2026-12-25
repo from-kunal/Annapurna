@@ -13,6 +13,7 @@ const ACTIVITY_ICON = {
   claim: '🤝',
   listing: '🆕',
   expired: '⚠️',
+  cancelled: '✖️',
 }
 
 export default function AdminDashboard() {

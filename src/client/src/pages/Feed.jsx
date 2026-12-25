@@ -71,7 +71,13 @@ export default function Feed() {
     setClaimingId(listing._id)
     try {
       await dispatch(claimListing({ listingId: listing._id, quantity })).unwrap()
-      toast(`Claimed ${quantity} ${listing.unit || 'items'} of ${listing.title}! See it under My Claims 🚚`)
+      const isSale =
+        (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+      toast(
+        isSale
+          ? `Reserved ${quantity} ${listing.unit || 'items'} of ${listing.title}. Check My Claims for contact details.`
+          : `Claimed ${quantity} ${listing.unit || 'items'} of ${listing.title}! See it under My Claims 🚚`,
+      )
     } catch (message) {
       toast(message || 'Could not claim this listing.', 'error')
     } finally {
