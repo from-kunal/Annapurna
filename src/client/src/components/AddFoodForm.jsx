@@ -28,13 +28,16 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
   const busy = actionStatus === 'loading'
   const compact = variant === 'compact'
   const profileCity = user?.city || CITIES[0]
+  const canSellProducts =
+    user?.role === 'supermarket' &&
+    (user.organizationVerified || user.isVerifiedOrganization)
 
   const [form, setForm] = useState(() => ({
     title: '',
     description: '',
     category: 'cooked',
     quantity: '',
-    unit: 'meals',
+    unit: user?.role === 'supermarket' ? 'packs' : 'meals',
     pickupAddress: '',
     city: profileCity,
     pickupFrom: toTime(Date.now() + 60 * 60_000),
@@ -51,8 +54,11 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
       const next = {
         ...form,
         [field]: value,
-        ...(field === 'mode' && value === 'sale' && form.category === 'cooked'
-          ? { category: 'packaged' }
+        ...(field === 'mode' && value === 'sale'
+          ? {
+              ...(form.category === 'cooked' ? { category: 'packaged' } : {}),
+              ...(form.unit === 'meals' ? { unit: 'packs' } : {}),
+            }
           : {}),
       }
       setForm(next)
@@ -93,7 +99,11 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
 
     try {
       await dispatch(createListing(payload)).unwrap()
-      toast('Listing posted! It is live on the NGO feed 🟢')
+      toast(
+        form.mode === 'sale'
+          ? 'Discounted product posted for local shoppers.'
+          : 'Listing posted! It is live on the NGO feed 🟢',
+      )
       setForm((prev) => ({
         ...prev,
         title: '',
@@ -130,7 +140,9 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
       </h3>
       <p className={compact ? 'mb-4 text-xs text-muted' : 'mb-5 text-xs text-muted'}>
         {user?.role === 'supermarket'
-          ? 'Donate or sell remaining grocery products to customers and NGOs.'
+          ? canSellProducts
+            ? 'Donate surplus products or offer eligible groceries at half-price or less.'
+            : 'You can donate surplus products now. Product sales require supermarket verification.'
           : 'Goes live on the NGO feed instantly.'}
         {compact ? ` Posting from 📍 ${profileCity}.` : ''}
       </p>
@@ -143,7 +155,7 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
 
       <div className="mb-3.5">
         <label className="field-label" htmlFor={`${variant}-title`}>
-          Dish / Item *
+          {user?.role === 'supermarket' ? 'Product / item *' : 'Food / item *'}
         </label>
         <input
           id={`${variant}-title`}
@@ -171,7 +183,7 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
         </div>
       )}
 
-      {user?.role === 'supermarket' ? (
+      {user?.role === 'supermarket' && canSellProducts ? (
         <div className="mb-4">
           <label className="field-label" htmlFor={`${variant}-mode`}>
             Listing mode *
@@ -283,7 +295,7 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
         {compact ? (
           <div className="flex-1">
             <label className="field-label" htmlFor={`${variant}-quantity`}>
-              Serves / Qty *
+              {user?.role === 'supermarket' ? 'Available quantity *' : 'Serves / Qty *'}
             </label>
             <input
               id={`${variant}-quantity`}
@@ -325,7 +337,7 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
                 value={form.unit}
                 onChange={update('unit')}
               >
-                {UNITS.map((unit) => (
+                {UNITS.filter((unit) => form.mode !== 'sale' || unit !== 'meals').map((unit) => (
                   <option key={unit} value={unit}>
                     {unit}
                   </option>
@@ -335,6 +347,26 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
           </div>
         )}
       </div>
+
+      {compact ? (
+        <div className="mb-3.5">
+          <label className="field-label" htmlFor={`${variant}-unit`}>
+            Unit *
+          </label>
+          <select
+            id={`${variant}-unit`}
+            className="field-input"
+            value={form.unit}
+            onChange={update('unit')}
+          >
+            {UNITS.filter((unit) => form.mode !== 'sale' || unit !== 'meals').map((unit) => (
+              <option key={unit} value={unit}>
+                {unit}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       <div className={compact ? 'mb-3.5 flex gap-2.5' : 'mb-4 grid gap-3 sm:grid-cols-2'}>
         <div className="flex-1">
@@ -409,8 +441,8 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
 
       {compact ? (
         <p className="mt-3 text-[11px] leading-relaxed text-muted">
-          Only the fields the backend stores. Unit defaults to <b>meals</b> — use
-          the full form for kg, packs or litres.
+          Pick a unit that matches the listed stock; discounted products cannot
+          use <b>meals</b> as their unit.
         </p>
       ) : null}
     </form>

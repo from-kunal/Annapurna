@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test:mock": "node scripts/run-smoke.mjs",
+    "test:mock": "node scripts/run-smoke.mjs && node scripts/test-listings-reducer.mjs",
     "test:api": "node scripts/smoke-api.mjs",
     "mock:init": "msw init public --save"
   },

@@ -169,6 +169,10 @@ export function buildSeed() {
     updatedAt: o.updatedAt || o.createdAt,
   })
 
+  for (const user of users) {
+    user.emailVerified = true
+  }
+
   const listings = [
     // ── live on the feed right now ──
     mk({

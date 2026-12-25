@@ -26,6 +26,9 @@ npm run dev
 
 Open http://localhost:5173. The app starts with the mock backend enabled
 (`VITE_USE_MOCK=true`), so no database or API is required.
+Mock registration shows a demo verification code on the verification page.
+Real API registration sends the code through Gmail SMTP; configure a Google
+App Password in `src/server/.env`.
 
 The root `package.json` uses npm workspaces for both applications:
 
@@ -73,15 +76,16 @@ The root `package.json` uses npm workspaces for both applications:
 | `npm run dev` | Vite dev server on :5173 |
 | `npm run build` | Production build |
 | `npm run preview` | Serve the production build |
-| `npm run test:mock` | 42 API-contract assertions against the mock backend |
-| `npm run test:api` | 42 API-contract assertions against a live API |
+| `npm run test:mock` | 59 API-contract assertions against the mock backend |
+| `npm run test:api` | 59 API-contract assertions against a live API |
 | `npm run mock:init` | Regenerate the MSW service worker |
 
 ---
 
 ## Connecting the real backend
 
-Set `MONGO_URI` in `src/server/.env`, then run:
+Set `MONGO_URI`, `GMAIL_USER`, and `GMAIL_APP_PASSWORD` in
+`src/server/.env`, then run:
 
 ```bash
 npm run seed
@@ -111,7 +115,7 @@ checklist and demo script.
 React 19 · Vite 6 · Redux Toolkit · React Router 7 · Tailwind CSS 4 ·
 Chart.js 4 · axios · MSW 2
 
-Backend: Node · Express · MongoDB · Mongoose · JWT · bcrypt
+Backend: Node · Express · MongoDB · Mongoose · JWT · bcrypt · Nodemailer (Gmail SMTP)
 
 ---
 
@@ -124,10 +128,12 @@ Before deploying:
 1. Create a production MongoDB database and add its connection string.
 2. Let Render generate a new `JWT_SECRET`; do not reuse the local value.
 3. Set `CLIENT_ORIGIN` to the deployed frontend origin.
-4. Set `VITE_API_URL` to `https://<api-service>.onrender.com/api`.
-5. Set `VITE_USE_MOCK=false`.
-6. Deploy `annapurna-api`, then deploy `annapurna-client`.
-7. Run `npm run seed` only when the production database should receive demo data.
+4. Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` to the sender's Gmail address and
+   Google-generated App Password. Do not use the account password.
+5. Set `VITE_API_URL` to `https://<api-service>.onrender.com/api`.
+6. Set `VITE_USE_MOCK=false`.
+7. Deploy `annapurna-api`, then deploy `annapurna-client`.
+8. Run `npm run seed` only when the production database should receive demo data.
 
 No credentials or local `.env` files are stored in Git.
 

@@ -48,6 +48,14 @@ export default function Login() {
       {error ? (
         <div className="mb-4 rounded-[10px] border border-[#f3c9c3] bg-[#fdeceb] px-3.5 py-2.5 text-[12.5px] font-semibold text-[#b03a2e]">
           {error}
+          {error.toLowerCase().includes('verify your email') ? (
+            <Link
+              className="ml-1 underline"
+              to={`/verify-email?email=${encodeURIComponent(form.email.trim())}`}
+            >
+              Verify email
+            </Link>
+          ) : null}
         </div>
       ) : null}
 

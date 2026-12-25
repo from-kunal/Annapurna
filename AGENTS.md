@@ -93,50 +93,40 @@ Annapurna/
 ├── API.md                    ← the contract (read before writing server code)
 ├── AGENTS.md                 ← this file
 ├── README.md
+├── .gitignore                ← shared rules for both workspaces
 ├── package.json              ← root scripts for client and backend
 ├── src/
 │   ├── client/
-│   │   ├── .env                  VITE_API_URL=/api, VITE_USE_MOCK=true
+│   │   ├── .env.example          frontend config template
+│   │   ├── .env                  local frontend config (git-ignored)
 │   │   ├── public/mockServiceWorker.js
 │   │   ├── scripts/
-│   │   │   ├── smoke.mjs         contract assertions (runs against the mock)
-│   │   │   └── run-smoke.mjs     esbuild wrapper so Node can run it
+│   │   │   ├── smoke.mjs         mock API contract runner
+│   │   │   ├── run-smoke.mjs     esbuild wrapper for the mock runner
+│   │   │   ├── contract.mjs      shared mock/live API assertions
+│   │   │   └── test-listings-reducer.mjs focused Redux behavior checks
 │   │   └── src/
-        ├── api/
-        │   ├── api.js        the ONLY axios instance + JWT interceptor
-        │   └── mock/
-        │       ├── handlers.js   all API endpoints, spec-shaped
-        │       ├── db.js         in-memory DB, persisted to localStorage
-        │       ├── seed.js       demo users/listings/claims
-        │       └── token.js      fake JWT sign/verify
-        ├── app/store.js      configureStore with 6 slices
-        ├── features/
-        │   ├── auth/authSlice.js        login, register, logout
-        │   ├── listings/listingsSlice.js feed, mine, create, claim, complete, cancel
-        │   ├── claims/claimsSlice.js     my claims
-        │   ├── stats/statsSlice.js       impact stats
-        │   ├── leaderboard/leaderboardSlice.js public + donor rankings
-        │   └── ui/uiSlice.js             toasts
-        ├── components/       Navbar, Brand, ListingCard, Charts, ProtectedRoute,
-        │                     AuthLayout, Toast, EmptyState
-        ├── lib/              constants, format (Nepal time), storage, useNow, useToast
-        ├── pages/            Landing, Login, Register, Feed, MyClaims,
-        │                     MyListings, AddListing, AdminDashboard,
-        │                     Leaderboard, NotFound
-        ├── App.jsx           all routes
-        ├── main.jsx          MSW bootstrap + Provider + Router
-        └── index.css         Tailwind v4 tokens + component classes
+│   │       ├── api/              axios client and MSW mock backend
+│   │       ├── app/              Redux store and hooks
+│   │       ├── features/         auth, listings, claims, stats, leaderboard, UI
+│   │       ├── components/
+│   │       ├── lib/
+│   │       ├── pages/            includes VerifyEmail
+│   │       ├── App.jsx
+│   │       ├── main.jsx
+│   │       └── index.css
 │   └── server/
-│       ├── .env                  MONGO_URI, JWT_SECRET, JWT_EXPIRES_IN, PORT,
-│       │                         CLIENT_ORIGIN
+│       ├── .env.example          backend config template
+│       ├── .env                  local credentials (git-ignored)
 │       ├── server.js             Express entry point
 │       ├── seed.js               demo users, listings and claims
 │       └── src/
-        ├── app.js
-        ├── config/{db,env}.js
-        ├── middleware/auth.js
-        ├── models/{User,Listing,Claim}.js
-        └── routes/{auth,listings,claims,stats,leaderboard}.js
+│           ├── app.js
+│           ├── config/{db,env}.js
+│           ├── middleware/auth.js
+│           ├── models/{User,Listing,Claim}.js
+│           ├── routes/{auth,listings,claims,stats,leaderboard}.js
+│           └── services/email.js Gmail verification delivery
 ```
 
 ---
@@ -203,13 +193,13 @@ Annapurna/
 - [x] `POST /api/auth/login` — returns `{ token, user }`, no password field
 - [x] `protect` + `role(...)` middleware
 - [x] `User`, `Listing`, `Claim` models exactly as in `API.md` §5
-- [x] `GET /api/listings` — NGO, available + not expired, `?city` `?category`
-- [x] `POST /api/listings` — donor, validation order from `API.md` §6.4
-- [x] `GET /api/listings/mine` — donor, with `claim.ngo` populated
-- [x] `POST /api/listings/:id/claim` — NGO, atomic, `409` on double claim
-- [x] `PATCH /api/listings/:id/complete` — owner only, sets `pickedUpAt`
-- [x] `DELETE /api/listings/:id` — owner only, available only
-- [x] `GET /api/claims/mine` — NGO, listing populated
+- [x] `GET /api/listings` — NGO donation feed and customer sale feed
+- [x] `POST /api/listings` — donor/supermarket, validation from `API.md` §6.4
+- [x] `GET /api/listings/mine` — donor/supermarket, all claims populated
+- [x] `POST /api/listings/:id/claim` — NGO/customer, atomic stock reservation
+- [x] `PATCH /api/listings/:id/complete` — donor pickup and per-sale-claim confirmation
+- [x] `DELETE /api/listings/:id` — owner-only cancellation; preserves sale history
+- [x] `GET /api/claims/mine` — NGO/customer, listing populated
 - [x] `GET /api/stats` — public aggregate dashboard data, **including the six extra fields** in
       `API.md` §6.10
 - [x] `GET /api/leaderboard` — public top-10 posted and rescued portions

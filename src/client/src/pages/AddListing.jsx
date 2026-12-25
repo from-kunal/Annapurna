@@ -93,7 +93,9 @@ export default function AddListing() {
           <AddFoodForm
             variant="full"
             onChange={setDraft}
-            onPosted={() => navigate('/my-listings')}
+            onPosted={() =>
+              navigate(user?.role === 'supermarket' ? '/supermarket/listings' : '/my-listings')
+            }
           />
 
           <div className="lg:sticky lg:top-20">

@@ -6,6 +6,11 @@ import { protect, role } from '../middleware/auth.js'
 
 const router = express.Router()
 
+const listingWindowClosed = (listing, now = new Date()) => {
+  const deadline = listing.listingType === 'sale' ? listing.expiresAt : listing.pickupUntil
+  return !deadline || deadline < now
+}
+
 // GET /api/claims/mine — NGO donations or customer sales, newest first.
 router.get('/mine', protect, role('ngo', 'customer'), async (req, res) => {
   const filter = req.user.role === 'customer'
@@ -34,6 +39,9 @@ router.delete('/:id', protect, role('ngo', 'customer'), async (req, res) => {
   if (claim.status !== 'pending') {
     return res.status(400).json({ message: 'Only pending claims can be cancelled' })
   }
+  if (claim.donorConfirmed || claim.ngoConfirmed || claim.sellerConfirmed || claim.customerConfirmed) {
+    return res.status(400).json({ message: 'A confirmed pickup cannot be cancelled' })
+  }
 
   const listing = await Listing.findById(claim.listing)
   if (!listing) return res.status(404).json({ message: 'Listing not found' })
@@ -42,9 +50,9 @@ router.delete('/:id', protect, role('ngo', 'customer'), async (req, res) => {
 
   if (listing.listingType === 'sale') {
     listing.remainingQuantity = (listing.remainingQuantity || 0) + (claim.quantity || 1)
-    listing.status = 'available'
+    listing.status = listingWindowClosed(listing) ? 'expired' : 'available'
   } else {
-    listing.status = 'available'
+    listing.status = listingWindowClosed(listing) ? 'expired' : 'available'
   }
   await listing.save()
   return res.json({ message: 'Claim cancelled', id: claim._id })

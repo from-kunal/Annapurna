@@ -5,7 +5,7 @@
 import { buildSeed } from './seed'
 
 const STORAGE_KEY = 'annapurna.mockdb.v1'
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 const RESEED_AFTER_MS = 2 * 60 * 60 * 1000
 
 function persist(data) {

@@ -1,5 +1,5 @@
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit'
-import { api, apiMessage } from '../../api/api'
+import { api, apiMessage } from '../../api/api.js'
 
 const initialState = {
   feed: [],
@@ -72,9 +72,12 @@ export const claimListing = createAsyncThunk(
 // PATCH /api/listings/:id/complete  ->  { listing, claim }
 export const completeListing = createAsyncThunk(
   'listings/completeListing',
-  async (listingId, { rejectWithValue }) => {
+  async ({ listingId, claimId }, { rejectWithValue }) => {
     try {
-      const { data } = await api.patch(`/listings/${listingId}/complete`)
+      const { data } = await api.patch(
+        `/listings/${listingId}/complete`,
+        claimId ? { claimId } : {},
+      )
       return data
     } catch (error) {
       return rejectWithValue(apiMessage(error, 'Could not confirm the pickup.'))
@@ -165,12 +168,14 @@ const listingsSlice = createSlice({
             action.payload.listing.quantity ??
             0,
         )
-        // Remove fully claimed stock; keep partial claims live with remaining quantity.
-        state.feed = remaining <= 0
-          ? state.feed.filter(
-              (listing) => listing._id !== action.payload.listing._id,
-            )
-          : state.feed.map((listing) =>
+        const sale = (action.payload.listing.listingType ||
+          action.payload.listing.mode ||
+          action.payload.listing.listingMode) === 'sale'
+        const stillAvailable = sale &&
+          remaining > 0 &&
+          action.payload.listing.status === 'available'
+        state.feed = stillAvailable
+          ? state.feed.map((listing) =>
               listing._id === action.payload.listing._id
                 ? {
                     ...listing,
@@ -178,6 +183,9 @@ const listingsSlice = createSlice({
                     status: action.payload.listing.status,
                   }
                 : listing,
+            )
+          : state.feed.filter(
+              (listing) => listing._id !== action.payload.listing._id,
             )
       })
       .addCase(claimListing.rejected, (state, action) => {
@@ -196,15 +204,34 @@ const listingsSlice = createSlice({
         )
         if (index !== -1) {
           const existing = state.myListings[index]
+          const currentClaim = (existing.claims || []).find(
+            (claim) => claim._id === action.payload.claim._id,
+          )
+          const updatedClaim = {
+            ...currentClaim,
+            ...action.payload.claim,
+            ngo: action.payload.claim.ngo && typeof action.payload.claim.ngo === 'object'
+              ? action.payload.claim.ngo
+              : currentClaim?.ngo,
+            customer: action.payload.claim.customer &&
+              typeof action.payload.claim.customer === 'object'
+              ? action.payload.claim.customer
+              : currentClaim?.customer,
+          }
+          const claims = (existing.claims || []).map((claim) =>
+            claim._id === action.payload.claim._id
+              ? updatedClaim
+              : claim,
+          )
+          if (!claims.some((claim) => claim._id === action.payload.claim._id)) {
+            claims.unshift(updatedClaim)
+          }
           state.myListings[index] = {
             ...existing,
             status: action.payload.listing.status,
             updatedAt: action.payload.listing.updatedAt,
-            claim: {
-              ...existing.claim,
-              status: action.payload.claim.status,
-              pickedUpAt: action.payload.claim.pickedUpAt,
-            },
+            claims,
+            claim: claims[0] || updatedClaim,
           }
         }
       })

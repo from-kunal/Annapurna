@@ -35,7 +35,11 @@ async function seed() {
     { key: 'customer', name: 'Sita Sharma', email: 'customer@annapurna.np', role: 'customer', organizationType: 'individual', orgName: 'Sita Sharma', city: 'Dhangadhi', phone: '+977-9812345681', emailVerified: true },
     { key: 'supermarket', name: 'Amit Bhandari', email: 'freshmart@annapurna.np', role: 'supermarket', organizationType: 'supermarket', organizationVerified: true, isVerifiedOrganization: true, emailVerified: true, orgName: 'FreshMart Dhangadhi', city: 'Dhangadhi', phone: '+977-9812345682' },
   ]
-  const users = await User.insertMany(userRows.map(({ key, ...user }) => ({ ...user, password })))
+  const users = await User.insertMany(userRows.map(({ key, ...user }) => ({
+    ...user,
+    emailVerified: true,
+    password,
+  })))
   const user = Object.fromEntries(users.map((doc, index) => [userRows[index].key, doc]))
 
   const listingRows = [

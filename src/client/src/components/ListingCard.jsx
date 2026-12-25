@@ -18,11 +18,13 @@ export default function ListingCard({ listing, onClaim, busy }) {
     emoji: '🍽️',
   }
   const mode = listing.listingType || listing.mode || listing.listingMode || 'donation'
-  const windowEnd = mode === 'sale' ? listing.expiresAt : listing.pickupUntil
-  const minutesLeft = windowEnd
-    ? Math.round((new Date(windowEnd).getTime() - now) / 60000)
+  const deadline = mode === 'sale'
+    ? listing.expiresAt || listing.expiry
+    : listing.pickupUntil
+  const minutesLeft = deadline
+    ? Math.round((new Date(deadline).getTime() - now) / 60000)
     : -1
-  const hot = minutesLeft <= 45
+  const hot = mode === 'sale' ? minutesLeft <= 1440 : minutesLeft <= 45
   const donorName = listing.donor?.orgName || listing.donor?.name || 'Donor'
   const remaining = Number(listing.remainingQuantity ?? listing.quantity) || 0
   const mrp = Number(listing.mrp)
@@ -34,74 +36,122 @@ export default function ListingCard({ listing, onClaim, busy }) {
 
   const expiryClass =
     minutesLeft <= 0 ? 'expiry-dead' : hot ? 'expiry-hot' : 'expiry-ok'
-  const expiryText =
-    minutesLeft <= 0
-      ? 'Window closed'
+  const expiryText = mode === 'sale'
+    ? minutesLeft <= 0
+      ? 'Expired'
       : minutesLeft < 60
-        ? `⏳ ${minutesLeft} min left`
-        : `⏳ ${Math.floor(minutesLeft / 60)} h ${minutesLeft % 60} min left`
+        ? `Expires in ${minutesLeft}m`
+        : minutesLeft < 1440
+          ? `Expires in ${Math.floor(minutesLeft / 60)}h`
+          : `Expires ${bestBefore(deadline)}`
+    : minutesLeft <= 0
+      ? 'Pickup closed'
+      : minutesLeft < 60
+        ? `Pickup in ${minutesLeft}m`
+        : `Pickup in ${Math.floor(minutesLeft / 60)}h`
 
   return (
-    <article className="lcard">
+    <article className={`lcard ${mode === 'sale' ? 'lcard-sale' : ''}`}>
       <div className="flex items-center justify-between gap-2">
-        <span className={`cat cat-${listing.category}`}>
-          {category.emoji} {category.label}
-        </span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`cat cat-${listing.category}`}>
+            {category.emoji} {category.label}
+          </span>
+          <span className="truncate text-[11px] font-semibold text-muted">
+            {donorName}
+          </span>
+        </div>
         <span className={`expiry ${expiryClass}`}>{expiryText}</span>
       </div>
-      <div className="mt-2 flex items-center gap-2">
-        <span className={`chip py-1 ${mode === 'sale' ? 'chip-active' : ''}`}>
-          {mode === 'sale' ? 'For sale' : 'Donation'}
-        </span>
-        {mode === 'sale' && mrp > 0 ? (
-          <span className="text-[11px] font-bold text-saffron-dk">
-            MRP Rs {mrp} · Rs {salePrice}
-            {discount === 50 ? ' · 50% off' : ` · ${discount}% off`}
-          </span>
-        ) : null}
-      </div>
 
-      <h3 className="mt-3 mb-1 text-[18.5px] leading-tight">{listing.title}</h3>
-      <p className="text-xs text-muted">
-        <b className="text-ink">{donorName}</b>
-      </p>
+      <h3 className="mt-4 mb-1 text-[19px] leading-tight">{listing.title}</h3>
 
-      <div className="meta">
-        <div>
-          <b>{remaining}</b>
-          <span>{listing.unit === 'meals' ? 'Serves' : listing.unit}</span>
-        </div>
-        <div>
-          <b className="meta-time">{fmtWindowCompact(listing.pickupFrom, listing.pickupUntil)}</b>
-          <span>Pickup</span>
-        </div>
-        <div>
-          <b>{bestBefore(listing.pickupUntil)}</b>
-          <span>Best before</span>
-        </div>
-      </div>
+      {mode === 'sale' ? (
+        <>
+          <div className="mt-2 flex items-end justify-between gap-3 rounded-xl bg-[#f3f6ef] px-4 py-3">
+            <div>
+              <span className="block text-[9px] font-extrabold tracking-[0.12em] text-muted uppercase">
+                Special price
+              </span>
+              <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+                <strong className="font-display text-[27px] leading-none text-forest">
+                  Rs {salePrice}
+                </strong>
+                {mrp > 0 ? (
+                  <span className="text-[12px] font-medium text-muted line-through">
+                    Rs {mrp}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            {discount > 0 ? (
+              <span className="rounded-full bg-forest px-2.5 py-1 text-[10px] font-extrabold text-white">
+                {discount}% off
+              </span>
+            ) : null}
+          </div>
 
-      <div className="mt-auto flex items-center justify-between gap-2">
-        <span className="max-w-[58%] truncate text-[11.5px] text-[#57534a]" title={listing.pickupAddress}>
-          📍 {listing.pickupAddress}
-        </span>
-        <div className="flex shrink-0 items-center gap-2">
+          <div className="mt-3 flex items-center justify-between text-[12px]">
+            <span className="font-bold text-ink">
+              {remaining} {listing.unit || 'items'} available
+            </span>
+            <span className="text-muted">
+              {listing.expiresAt || listing.expiry
+                ? `Best before ${bestBefore(listing.expiresAt || listing.expiry)}`
+                : 'No expiry date'}
+            </span>
+          </div>
+        </>
+      ) : (
+        <div className="meta">
+          <div>
+            <b>{remaining}</b>
+            <span>{listing.unit === 'meals' ? 'Serves' : listing.unit}</span>
+          </div>
+          <div>
+            <b className="meta-time">{fmtWindowCompact(listing.pickupFrom, listing.pickupUntil)}</b>
+            <span>Pickup window</span>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-auto pt-4">
+        <div className="mb-3 truncate text-[11.5px] text-[#57534a]" title={listing.pickupAddress}>
+          <span aria-hidden>📍 </span>{listing.pickupAddress}
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="sr-only" htmlFor={`claim-${listing._id}`}>
+            Quantity to {mode === 'sale' ? 'reserve' : 'claim'}
+          </label>
           <input
+            id={`claim-${listing._id}`}
             type="number"
             min="1"
             max={remaining}
+            step="any"
             value={claimQuantity}
             onChange={(event) => setClaimQuantity(event.target.value)}
-            className="field-input w-16 px-2 py-2 text-center"
-            aria-label="Claim quantity"
+            className="field-input w-[82px] px-2 py-2 text-center"
+            aria-label={`Quantity to ${mode === 'sale' ? 'reserve' : 'claim'}`}
           />
           <button
             type="button"
-            className="claim-btn"
+            className="claim-btn flex-1"
             onClick={() => onClaim(listing, Number(claimQuantity))}
-            disabled={busy || minutesLeft <= 0 || remaining <= 0}
+            disabled={
+              busy ||
+              minutesLeft <= 0 ||
+              remaining <= 0 ||
+              !Number.isFinite(Number(claimQuantity)) ||
+              Number(claimQuantity) <= 0 ||
+              Number(claimQuantity) > remaining
+            }
           >
-            {busy ? 'Claiming…' : 'Claim →'}
+            {busy
+              ? 'Processing…'
+              : mode === 'sale'
+                ? 'Reserve items'
+                : 'Claim donation'}
           </button>
         </div>
       </div>

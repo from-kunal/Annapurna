@@ -30,6 +30,11 @@ export async function runContract(call, { suffix = '' } = {}) {
   const otherDonor = await login('grand@annapurna.np')
   const admin = await login('admin@annapurna.np')
   check(admin.status === 200 && admin.data.user.role === 'admin', 'seeded admin can log in')
+  check(
+    (await call('POST', '/auth/resend-verification', { body: { email: 'not-an-email' } }))
+      .status === 400,
+    'resend verification rejects malformed email',
+  )
 
   // ── feed + role guards ────────────────────────────────────────────────
   const feed = await call('GET', '/listings', { token: ngo.data.token })
@@ -141,6 +146,31 @@ export async function runContract(call, { suffix = '' } = {}) {
     created.data.donor?.orgName === 'Hotel Devotee',
     'created listing returns populated donor',
   )
+  const salePayload = {
+    title: 'Discounted sealed rice',
+    category: 'packaged',
+    quantity: 10,
+    unit: 'packs',
+    pickupAddress: 'FreshMart, Dhangadhi',
+    city: 'Dhangadhi',
+    pickupFrom: inOneHour,
+    pickupUntil: inTwoHours,
+    mode: 'sale',
+    mrp: 200,
+    salePrice: 100,
+    expiry: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+    productCategory: 'products',
+    productCondition: 'sealed',
+  }
+  check(
+    (
+      await call('POST', '/listings', {
+        token: donor.data.token,
+        body: salePayload,
+      })
+    ).status === 400,
+    'regular donor cannot create a discounted sale listing',
+  )
 
   check(
     (
@@ -178,8 +208,36 @@ export async function runContract(call, { suffix = '' } = {}) {
     supermarket.status === 200 && supermarket.data.user.role === 'supermarket',
     'seeded verified supermarket can log in',
   )
+  const supermarketSale = await call('POST', '/listings', {
+    token: supermarket.data.token,
+    body: salePayload,
+  })
+  check(
+    supermarketSale.status === 201 &&
+      supermarketSale.data.listingType === 'sale' &&
+      supermarketSale.data.salePrice <= supermarketSale.data.mrp * 0.5,
+    'verified supermarket can post an eligible discounted product',
+  )
+  check(
+    (
+      await call('POST', '/listings', {
+        token: supermarket.data.token,
+        body: { ...salePayload, unit: 'meals' },
+      })
+    ).status === 400,
+    'sale listings cannot use cooked-meal units',
+  )
+  check(
+    (
+      await call('POST', '/listings', {
+        token: supermarket.data.token,
+        body: { ...salePayload, salePrice: 0 },
+      })
+    ).status === 400,
+    'sale price must be greater than zero',
+  )
   const saleFeed = await call('GET', '/listings', { token: customer.data.token })
-  const saleListing = saleFeed.data.find((l) => (l.listingType || l.mode) === 'sale')
+  const saleListing = saleFeed.data.find((l) => l._id === supermarketSale.data._id)
   check(
     saleListing && saleListing.remainingQuantity > 0 && saleListing.salePrice <= saleListing.mrp * 0.5,
     'customer feed contains discounted sale stock',
@@ -202,6 +260,180 @@ export async function runContract(call, { suffix = '' } = {}) {
       cancelled.status === 200,
       'customer can cancel claim and restore stock',
     )
+  }
+
+  if (!suffix) {
+    const multiSale = await call('POST', '/listings', {
+      token: supermarket.data.token,
+      body: {
+        ...salePayload,
+        title: 'Multi-reservation sale',
+        quantity: 4,
+        listingType: 'sale',
+        mode: undefined,
+        unit: undefined,
+      },
+    })
+    check(
+      multiSale.status === 201 && multiSale.data.unit === 'pieces',
+      'listingType alias creates a sale with the pieces unit default',
+    )
+    if (multiSale.status === 201) {
+      const firstReservation = await call('POST', `/listings/${multiSale.data._id}/claim`, {
+        token: customer.data.token,
+        body: { quantity: 1 },
+      })
+      const cancelWhileReserved = await call('DELETE', `/listings/${multiSale.data._id}`, {
+        token: supermarket.data.token,
+      })
+      const secondReservation = await call('POST', `/listings/${multiSale.data._id}/claim`, {
+        token: customer.data.token,
+        body: { quantity: 1 },
+      })
+      const reservations = await call('GET', '/listings/mine', { token: supermarket.data.token })
+      const reservationRow = reservations.data.find((l) => l._id === multiSale.data._id)
+      check(
+        firstReservation.status === 200 &&
+          secondReservation.status === 200 &&
+          cancelWhileReserved.status === 400 &&
+          reservationRow?.claims?.length === 2,
+        'seller sees every sale reservation and cannot cancel while one is pending',
+      )
+      const missingClaimId = await call('PATCH', `/listings/${multiSale.data._id}/complete`, {
+        token: supermarket.data.token,
+      })
+      const sellerFirst = await call('PATCH', `/listings/${multiSale.data._id}/complete`, {
+        token: supermarket.data.token,
+        body: { claimId: firstReservation.data.claim._id },
+      })
+      const afterSellerFirst = await call('GET', '/listings/mine', {
+        token: supermarket.data.token,
+      })
+      const afterFirstRow = afterSellerFirst.data.find((l) => l._id === multiSale.data._id)
+      check(
+        missingClaimId.status === 400 &&
+          sellerFirst.data.claim._id === firstReservation.data.claim._id &&
+          afterFirstRow?.claims?.find((c) => c._id === firstReservation.data.claim._id)
+            ?.sellerConfirmed &&
+          !afterFirstRow?.claims?.find((c) => c._id === secondReservation.data.claim._id)
+            ?.sellerConfirmed,
+        'sale pickup confirmation addresses only the selected reservation',
+      )
+      check(
+        (
+          await call('DELETE', `/claims/${firstReservation.data.claim._id}`, {
+            token: customer.data.token,
+          })
+        ).status === 400,
+        'a pickup-confirmed reservation cannot be cancelled',
+      )
+      const customerFirst = await call('PATCH', `/listings/${multiSale.data._id}/complete`, {
+        token: customer.data.token,
+        body: { claimId: firstReservation.data.claim._id },
+      })
+      check(
+        customerFirst.data.claim.status === 'completed' &&
+          customerFirst.data.listing.status === 'available' &&
+          afterFirstRow?.claims?.some(
+            (c) => c._id === secondReservation.data.claim._id && c.status === 'pending',
+          ),
+        'completing one sale reservation leaves other reservations pending',
+      )
+      const customerSecond = await call('PATCH', `/listings/${multiSale.data._id}/complete`, {
+        token: customer.data.token,
+        body: { claimId: secondReservation.data.claim._id },
+      })
+      const sellerSecond = await call('PATCH', `/listings/${multiSale.data._id}/complete`, {
+        token: supermarket.data.token,
+        body: { claimId: secondReservation.data.claim._id },
+      })
+      const closed = await call('DELETE', `/listings/${multiSale.data._id}`, {
+        token: supermarket.data.token,
+      })
+      const closedRows = await call('GET', '/listings/mine', { token: supermarket.data.token })
+      const closedRow = closedRows.data.find((l) => l._id === multiSale.data._id)
+      check(
+        customerSecond.data.claim.status === 'pending' &&
+          sellerSecond.data.claim.status === 'completed' &&
+          closed.status === 200 &&
+          closedRow?.status === 'cancelled' &&
+          closedRow?.claims?.length === 2,
+        'remaining sale stock can close without deleting reservation history',
+      )
+      const cancellationStats = await call('GET', '/stats')
+      check(
+        cancellationStats.data.recentActivity.some(
+          (event) => event.id === `act_cancel_${multiSale.data._id}`,
+        ),
+        'impact activity identifies a sale listing cancellation',
+      )
+    }
+
+    const soldOutSale = await call('POST', '/listings', {
+      token: supermarket.data.token,
+      body: {
+        ...salePayload,
+        title: 'Fully reserved sale',
+        quantity: 2,
+        listingType: 'sale',
+        mode: undefined,
+      },
+    })
+    check(soldOutSale.status === 201, 'sold-out multi-reservation sale can be created')
+    if (soldOutSale.status === 201) {
+      const reservations = []
+      for (let index = 0; index < 2; index += 1) {
+        const reservation = await call('POST', `/listings/${soldOutSale.data._id}/claim`, {
+          token: customer.data.token,
+          body: { quantity: 1 },
+        })
+        reservations.push(reservation.data.claim)
+      }
+      const firstSellerConfirmation = await call(
+        'PATCH',
+        `/listings/${soldOutSale.data._id}/complete`,
+        {
+          token: supermarket.data.token,
+          body: { claimId: reservations[0]._id },
+        },
+      )
+      const firstCustomerConfirmation = await call(
+        'PATCH',
+        `/listings/${soldOutSale.data._id}/complete`,
+        {
+          token: customer.data.token,
+          body: { claimId: reservations[0]._id },
+        },
+      )
+      check(
+        firstSellerConfirmation.data.listing.status === 'claimed' &&
+          firstCustomerConfirmation.data.listing.status === 'claimed' &&
+          firstCustomerConfirmation.data.claim.status === 'completed',
+        'sold-out listing stays claimed while another reservation is pending',
+      )
+      const secondCustomerConfirmation = await call(
+        'PATCH',
+        `/listings/${soldOutSale.data._id}/complete`,
+        {
+          token: customer.data.token,
+          body: { claimId: reservations[1]._id },
+        },
+      )
+      const secondSellerConfirmation = await call(
+        'PATCH',
+        `/listings/${soldOutSale.data._id}/complete`,
+        {
+          token: supermarket.data.token,
+          body: { claimId: reservations[1]._id },
+        },
+      )
+      check(
+        secondCustomerConfirmation.data.claim.status === 'pending' &&
+          secondSellerConfirmation.data.listing.status === 'picked_up' &&
+          secondSellerConfirmation.data.claim.status === 'completed',
+        'sold-out listing becomes picked up only after every reservation completes',
+      )
+    }
   }
   check(
     (await call('DELETE', `/listings/${created.data._id}`, { token: donor.data.token }))
@@ -293,8 +525,80 @@ export async function runContract(call, { suffix = '' } = {}) {
     },
   })
   check(
-    registered.status === 201 && registered.data.user.role === 'donor',
-    'register creates a donor and returns a token',
+    registered.status === 201 &&
+      registered.data.email === `new-donor${suffix}@annapurna.np` &&
+      !registered.data.token,
+    'registration starts email verification without creating a session',
+  )
+  const unverifiedLogin = await login(`new-donor${suffix}@annapurna.np`)
+  check(
+    unverifiedLogin.status === 403 &&
+      unverifiedLogin.data.message.includes('verify your email'),
+    'unverified account cannot log in',
+  )
+  const wrongVerification = await call('POST', '/auth/verify-email', {
+    body: {
+      email: `new-donor${suffix}@annapurna.np`,
+      code: '000000',
+    },
+  })
+  check(wrongVerification.status === 400, 'incorrect email verification code is rejected')
+  check(
+    (
+      await call('POST', '/auth/resend-verification', {
+        body: { email: registered.data.email },
+      })
+    ).status === 429,
+    'verification-code resend is rate-limited',
+  )
+  const demoCode = registered.data.demoVerificationCode
+  if (demoCode) {
+    const verified = await call('POST', '/auth/verify-email', {
+      body: { email: registered.data.email, code: demoCode },
+    })
+    check(
+      verified.status === 200 &&
+        verified.data.user.emailVerified === true &&
+        Boolean(verified.data.token) &&
+        !('password' in verified.data.user),
+      'correct verification code confirms email and starts a session',
+    )
+    check(
+      (await login(`new-donor${suffix}@annapurna.np`)).status === 200,
+      'verified account can log in',
+    )
+    check(
+      (
+        await call('POST', '/auth/verify-email', {
+          body: { email: registered.data.email, code: demoCode },
+        })
+      ).status === 400,
+      'verification code is single-use',
+    )
+  }
+  const lockoutUser = await call('POST', '/auth/register', {
+    body: {
+      name: 'Code Lockout Test',
+      email: `code-lockout${suffix}@annapurna.np`,
+      password: 'password123',
+      role: 'donor',
+      city: 'Dhangadhi',
+    },
+  })
+  const badCodeResponses = []
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await call('POST', '/auth/verify-email', {
+      body: {
+        email: lockoutUser.data.email,
+        code: '000000',
+      },
+    })
+    badCodeResponses.push(response.status)
+  }
+  check(
+    badCodeResponses.slice(0, 4).every((status) => status === 400) &&
+      badCodeResponses[4] === 429,
+    'verification limits repeated incorrect codes',
   )
   const eventHost = await call('POST', '/auth/register', {
     body: {
@@ -305,8 +609,18 @@ export async function runContract(call, { suffix = '' } = {}) {
       city: 'Dhangadhi',
     },
   })
+  const verifiedEventHost = eventHost.data.demoVerificationCode
+    ? await call('POST', '/auth/verify-email', {
+        body: {
+          email: `maya-event${suffix}@annapurna.np`,
+          code: eventHost.data.demoVerificationCode,
+        },
+      })
+    : null
   check(
-    eventHost.status === 201 && eventHost.data.user.orgName === 'Maya Shrestha',
+    eventHost.status === 201 &&
+      (!verifiedEventHost ||
+        verifiedEventHost.data.user.orgName === 'Maya Shrestha'),
     'one-off event donor can register without an organisation name',
   )
   check(
@@ -350,13 +664,32 @@ export async function runContract(call, { suffix = '' } = {}) {
       emailVerified: true,
     },
   })
-  check(
-    fakeSupermarket.status === 201 &&
-      fakeSupermarket.data.user.organizationVerified !== true &&
-      fakeSupermarket.data.user.isVerifiedOrganization !== true &&
-      fakeSupermarket.data.user.emailVerified !== true,
-    'public registration cannot self-verify organization',
-  )
+  if (fakeSupermarket.data.demoVerificationCode) {
+    const verifiedFakeSupermarket = await call('POST', '/auth/verify-email', {
+      body: {
+        email: `fake-supermarket${suffix}@annapurna.np`,
+        code: fakeSupermarket.data.demoVerificationCode,
+      },
+    })
+    check(
+      fakeSupermarket.status === 201 &&
+        verifiedFakeSupermarket.data.user.organizationVerified !== true &&
+        verifiedFakeSupermarket.data.user.isVerifiedOrganization !== true &&
+        verifiedFakeSupermarket.data.user.emailVerified === true,
+      'public registration cannot self-verify organization',
+    )
+    check(
+      (
+        await call('POST', '/listings', {
+          token: verifiedFakeSupermarket.data.token,
+          body: salePayload,
+        })
+      ).status === 400,
+      'unverified supermarket cannot create discounted sale listing',
+    )
+  } else {
+    check(fakeSupermarket.status === 201, 'supermarket registration remains unverified')
+  }
 
   return failures
 }

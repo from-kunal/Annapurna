@@ -27,10 +27,34 @@ export const register = createAsyncThunk(
   async (payload, { rejectWithValue }) => {
     try {
       const { data } = await api.post('/auth/register', payload)
-      saveSession(data.token, data.user)
       return data
     } catch (error) {
       return rejectWithValue(apiMessage(error, 'Could not create your account.'))
+    }
+  },
+)
+
+export const verifyEmail = createAsyncThunk(
+  'auth/verifyEmail',
+  async ({ email, code }, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post('/auth/verify-email', { email, code })
+      saveSession(data.token, data.user)
+      return data
+    } catch (error) {
+      return rejectWithValue(apiMessage(error, 'Could not verify your email.'))
+    }
+  },
+)
+
+export const resendVerification = createAsyncThunk(
+  'auth/resendVerification',
+  async (email, { rejectWithValue }) => {
+    try {
+      const { data } = await api.post('/auth/resend-verification', { email })
+      return data
+    } catch (error) {
+      return rejectWithValue(apiMessage(error, 'Could not resend the verification code.'))
     }
   },
 )
@@ -68,14 +92,37 @@ const authSlice = createSlice({
         state.status = 'loading'
         state.error = null
       })
-      .addCase(register.fulfilled, (state, action) => {
+      .addCase(register.fulfilled, (state) => {
         state.status = 'succeeded'
-        state.user = action.payload.user
-        state.token = action.payload.token
+        state.error = null
       })
       .addCase(register.rejected, (state, action) => {
         state.status = 'failed'
         state.error = action.payload || 'Could not create your account.'
+      })
+      .addCase(verifyEmail.pending, (state) => {
+        state.status = 'loading'
+        state.error = null
+      })
+      .addCase(verifyEmail.fulfilled, (state, action) => {
+        state.status = 'succeeded'
+        state.user = action.payload.user
+        state.token = action.payload.token
+      })
+      .addCase(verifyEmail.rejected, (state, action) => {
+        state.status = 'failed'
+        state.error = action.payload || 'Could not verify your email.'
+      })
+      .addCase(resendVerification.pending, (state) => {
+        state.status = 'loading'
+        state.error = null
+      })
+      .addCase(resendVerification.fulfilled, (state) => {
+        state.status = 'succeeded'
+      })
+      .addCase(resendVerification.rejected, (state, action) => {
+        state.status = 'failed'
+        state.error = action.payload || 'Could not resend the verification code.'
       })
   },
 })

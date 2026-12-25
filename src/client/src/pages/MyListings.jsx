@@ -31,7 +31,10 @@ export default function MyListings() {
 
   const stats = useMemo(() => {
     const available = myListings.filter((l) => l.status === 'available').length
-    const awaiting = myListings.filter((l) => l.status === 'claimed').length
+    const awaiting = myListings.reduce((count, listing) => {
+      const claims = listing.claims || (listing.claim ? [listing.claim] : [])
+      return count + claims.filter((claim) => claim.status === 'pending').length
+    }, 0)
     const meals = myListings
       .filter((l) => l.status === 'picked_up')
       .reduce((sum, l) => sum + Number(l.quantity || 0), 0)
@@ -43,15 +46,23 @@ export default function MyListings() {
       available,
       awaiting,
       meals,
+      picked,
       rate: finished ? Math.round((picked / finished) * 100) : 0,
     }
   }, [myListings])
 
-  async function handleConfirm(listing) {
+  async function handleConfirm(listing, claim = null) {
     setBusyId(listing._id)
     try {
-      await dispatch(completeListing(listing._id)).unwrap()
-      toast(`Pickup confirmed. +${quantityLabel(listing.quantity, listing.unit)} added to your impact 🎉`)
+      const result = await dispatch(
+        completeListing({ listingId: listing._id, claimId: claim?._id }),
+      ).unwrap()
+      if (result.claim.status === 'completed') {
+        const quantity = claim?.quantity ?? listing.quantity
+        toast(`Pickup confirmed. +${quantityLabel(quantity, listing.unit)} added to your impact 🎉`)
+      } else {
+        toast('Your confirmation was saved. Waiting for the customer to confirm pickup.')
+      }
     } catch (message) {
       toast(message || 'Could not confirm the pickup.', 'error')
     } finally {
@@ -60,7 +71,10 @@ export default function MyListings() {
   }
 
   async function handleCancel(listing) {
-    if (!window.confirm(`Cancel "${listing.title}"? This removes it from the NGO feed.`)) {
+    const sale =
+      (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+    const audience = sale ? 'shopper' : 'NGO'
+    if (!window.confirm(`Cancel "${listing.title}"? This removes it from the ${audience} feed.`)) {
       return
     }
     setBusyId(listing._id)
@@ -105,9 +119,11 @@ export default function MyListings() {
           </div>
           <div className="rounded-[14px] border border-line bg-white px-4 py-3.5">
             <b className="block font-display text-2xl font-semibold text-forest">
-              {stats.meals}
+              {user?.role === 'supermarket' ? stats.picked : stats.meals}
             </b>
-            <span className="text-[11px] font-semibold text-muted">MEALS DONATED</span>
+            <span className="text-[11px] font-semibold text-muted">
+              {user?.role === 'supermarket' ? 'LISTINGS COMPLETED' : 'MEALS DONATED'}
+            </span>
           </div>
           <div className="rounded-[14px] border border-line bg-white px-4 py-3.5">
             <b className="block font-display text-2xl font-semibold text-forest">
@@ -219,6 +235,10 @@ export default function MyListings() {
                 label: '',
               }
               const busy = busyId === listing._id
+              const isSale =
+                (listing.listingType || listing.mode || listing.listingMode) === 'sale'
+              const claims = listing.claims || (listing.claim ? [listing.claim] : [])
+              const pendingClaims = claims.filter((claim) => claim.status === 'pending')
 
               return (
                 <div
@@ -245,7 +265,48 @@ export default function MyListings() {
                     </div>
 
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                      {listing.status === 'claimed' ? (
+                      {isSale && claims.length > 0 ? (
+                        <div className="w-full space-y-2">
+                          <span className="text-[11.5px] font-semibold text-muted">
+                            Customer reservations
+                          </span>
+                          {claims.map((claim) => (
+                            <div
+                              key={claim._id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-cream px-3 py-2"
+                            >
+                              <span className="text-[11.5px] text-ink">
+                                {claim.customer?.orgName || claim.customer?.name || 'Shopper'}
+                                {claim.customer?.phone ? ` · ${claim.customer.phone}` : ''}
+                                {' · '}
+                                {quantityLabel(claim.quantity, listing.unit)}
+                              </span>
+                              {claim.status === 'completed' ? (
+                                <span className="text-[11px] font-semibold text-forest">
+                                  Picked up
+                                </span>
+                              ) : claim.status === 'cancelled' ? (
+                                <span className="text-[11px] text-muted">Cancelled</span>
+                              ) : claim.sellerConfirmed ? (
+                                <span className="text-[11px] text-muted">
+                                  Waiting for customer confirmation
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-saffron btn-sm"
+                                  onClick={() => handleConfirm(listing, claim)}
+                                  disabled={busy}
+                                >
+                                  {busy ? 'Confirming…' : '✓ Confirm this pickup'}
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {!isSale && listing.status === 'claimed' ? (
                         <>
                           <span className="match-note">
                             🤝 {listing.claim?.customer?.orgName || listing.claim?.ngo?.orgName || 'Claimant'}{' '}
@@ -267,20 +328,30 @@ export default function MyListings() {
                       {listing.status === 'available' ? (
                         <>
                           <span className="text-[11.5px] text-muted">
-                            Visible to NGOs across {listing.city} right now
+                            {isSale
+                              ? `Visible to shoppers in ${listing.city} right now`
+                              : `Visible to NGOs across ${listing.city} right now`}
                           </span>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => handleCancel(listing)}
-                            disabled={busy}
-                          >
-                            {busy ? 'Cancelling…' : 'Cancel listing'}
-                          </button>
+                          {pendingClaims.length === 0 ? (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => handleCancel(listing)}
+                              disabled={busy}
+                            >
+                              {busy ? 'Cancelling…' : 'Cancel listing'}
+                            </button>
+                          ) : null}
                         </>
                       ) : null}
 
-                      {listing.status === 'picked_up' ? (
+                      {listing.status === 'picked_up' && isSale ? (
+                        <span className="text-[11.5px] text-muted">
+                          ✅ All sale reservations have been picked up
+                        </span>
+                      ) : null}
+
+                      {listing.status === 'picked_up' && !isSale ? (
                         <span className="text-[11.5px] text-muted">
                           ✅ +{quantityLabel(listing.quantity, listing.unit)} added to your
                           impact total
@@ -299,6 +370,12 @@ export default function MyListings() {
                           {listing.pickupUntil
                             ? ` · auto-expired ${fmtTime(listing.pickupUntil)}`
                             : ''}
+                        </span>
+                      ) : null}
+
+                      {listing.status === 'cancelled' ? (
+                        <span className="text-[11.5px] text-muted">
+                          Remaining stock cancelled; reservation history is retained
                         </span>
                       ) : null}
                     </div>

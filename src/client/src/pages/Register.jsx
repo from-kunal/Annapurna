@@ -3,10 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAppDispatch, useAppSelector } from '../app/hooks'
 import AuthLayout from '../components/AuthLayout'
 import { register } from '../features/auth/authSlice'
-import { CITIES, ROLE_HOME } from '../lib/constants'
+import { CITIES } from '../lib/constants'
 
 /**
- * Three audiences, two roles.
+ * Five audiences map to four account roles.
  *
  * `kitchen` and `event` both register as `role: 'donor'` — the contract has no
  * "individual" role, and a wedding host is a donor who posts once. Their
@@ -150,10 +150,18 @@ export default function Register() {
     }
 
     try {
-      const session = await dispatch(register(payload)).unwrap()
-      navigate(ROLE_HOME[session.user.role] || '/', { replace: true })
-    } catch {
-      /* the rejected thunk already stored the message */
+      const result = await dispatch(register(payload)).unwrap()
+      navigate('/verify-email', {
+        replace: true,
+        state: {
+          email: result.email || payload.email,
+          demoVerificationCode: result.demoVerificationCode,
+        },
+      })
+    } catch (message) {
+      if (String(message).toLowerCase().includes('account created')) {
+        navigate('/verify-email', { replace: true, state: { email: payload.email } })
+      }
     }
   }
 
@@ -314,7 +322,7 @@ export default function Register() {
         </div>
 
         <button type="submit" className="btn btn-forest btn-block" disabled={busy}>
-          {busy ? 'Creating account…' : 'Create account →'}
+          {busy ? 'Creating account…' : 'Create account → verify email'}
         </button>
       </form>
 

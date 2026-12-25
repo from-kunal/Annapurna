@@ -11,6 +11,11 @@ const productCategories = ['products', 'household']
 
 const DONOR_FIELDS = 'name orgName city phone role organizationType organizationVerified isVerifiedOrganization emailVerified'
 
+const listingWindowClosed = (listing, now = new Date()) => {
+  const deadline = listing.listingType === 'sale' ? listing.expiresAt : listing.pickupUntil
+  return !deadline || deadline < now
+}
+
 // Lazy expiry sweep: `available` + pickupUntil < now -> `expired`.
 const expireOldListings = () =>
   Listing.updateMany(
@@ -92,14 +97,17 @@ router.post('/', protect, role('donor', 'supermarket'), async (req, res) => {
     const productCondition = String(body.productCondition || '').trim()
     const seller = await User.findById(req.user.id)
 
-    if (seller?.role !== 'supermarket' && !['supermarket', 'grocery'].includes(seller?.organizationType)) {
-      return res.status(400).json({ message: 'Only verified supermarket or grocery organizations can create sale listings' })
+    if (seller?.role !== 'supermarket') {
+      return res.status(400).json({ message: 'Only supermarkets can create sale listings' })
     }
     if (!seller.organizationVerified && !seller.isVerifiedOrganization) {
-      return res.status(400).json({ message: 'Only verified supermarket or grocery organizations can create sale listings' })
+      return res.status(400).json({ message: 'Only verified supermarkets can create sale listings' })
     }
     if (category === 'cooked' || !productCategories.includes(productCategory)) {
       return res.status(400).json({ message: 'Sales must be products or household items, not cooked food' })
+    }
+    if (String(body.unit || '').trim().toLowerCase() === 'meals') {
+      return res.status(400).json({ message: 'Sale listings must use a product quantity unit, not meals' })
     }
     if (!Number.isFinite(mrp) || mrp <= 0) {
       return res.status(400).json({ message: 'MRP must be greater than 0' })
@@ -176,11 +184,15 @@ router.get('/mine', protect, role('donor', 'supermarket'), async (req, res) => {
   const listings = await Listing.find({ donor: req.user.id }).sort({ createdAt: -1 })
   const result = []
   for (const listing of listings) {
-    const claim = await Claim.findOne({ listing: listing._id })
+    const claims = await Claim.find({ listing: listing._id })
       .populate('ngo', DONOR_FIELDS)
       .populate('customer', DONOR_FIELDS)
       .sort({ createdAt: -1 })
-    result.push({ ...listing.toObject(), claim })
+    result.push({
+      ...listing.toObject(),
+      claim: claims[0] || null,
+      claims,
+    })
   }
   return res.json(result)
 })
@@ -193,9 +205,7 @@ router.post('/:id/claim', protect, role('ngo', 'customer'), async (req, res) => 
 
   const listing = await Listing.findById(req.params.id)
   if (!listing) return res.status(404).json({ message: 'Listing not found' })
-  if (listing.status === 'expired' ||
-      (listing.listingType === 'sale' && (!listing.expiresAt || listing.expiresAt < new Date())) ||
-      (listing.listingType === 'donation' && (!listing.pickupUntil || listing.pickupUntil < new Date()))) {
+  if (listing.status === 'expired' || listingWindowClosed(listing)) {
     return res.status(400).json({ message: 'This pickup window has already closed' })
   }
 
@@ -274,18 +284,21 @@ router.patch('/:id/complete', protect, role('donor', 'supermarket', 'ngo', 'cust
   const listing = await Listing.findById(req.params.id)
   if (!listing) return res.status(404).json({ message: 'Listing not found' })
   if (listing.listingType === 'sale') {
-    const claim = req.user.role === 'customer'
-      ? await Claim.findOne({ listing: listing._id, customer: req.user.id, status: 'pending' })
-      : await Claim.findOne({ listing: listing._id, status: 'pending' })
-    if (!claim) return res.status(400).json({ message: 'No pending claim found for this listing' })
-    if (req.user.role === 'customer' && claim.customer.toString() !== req.user.id) {
-      return res.status(403).json({ message: 'Not allowed' })
+    const claimId = req.body?.claimId
+    if (!mongoose.isValidObjectId(claimId)) {
+      return res.status(400).json({ message: 'A valid claimId is required for sale pickup confirmation' })
+    }
+    const claim = await Claim.findOne({ _id: claimId, listing: listing._id })
+    if (!claim) return res.status(404).json({ message: 'Claim not found' })
+    if (claim.status !== 'pending') {
+      return res.status(400).json({ message: 'This claim is not awaiting pickup' })
     }
     if (req.user.role === 'donor' || req.user.role === 'supermarket') {
       if (listing.donor.toString() !== req.user.id) return res.status(403).json({ message: 'Not allowed' })
       claim.sellerConfirmed = true
       claim.donorConfirmed = true
     } else if (req.user.role === 'customer') {
+      if (claim.customer?.toString() !== req.user.id) return res.status(403).json({ message: 'Not allowed' })
       claim.customerConfirmed = true
       claim.ngoConfirmed = true
     } else {
@@ -294,9 +307,14 @@ router.patch('/:id/complete', protect, role('donor', 'supermarket', 'ngo', 'cust
     if (claim.sellerConfirmed && claim.customerConfirmed) {
       claim.status = 'completed'
       claim.pickedUpAt = new Date()
-      if (listing.remainingQuantity === 0) listing.status = 'picked_up'
     }
     await claim.save()
+    const pendingClaim = await Claim.exists({ listing: listing._id, status: 'pending' })
+    if (Number(listing.remainingQuantity ?? listing.quantity) === 0) {
+      listing.status = pendingClaim ? 'claimed' : 'picked_up'
+    } else {
+      listing.status = listingWindowClosed(listing) ? 'expired' : 'available'
+    }
     await listing.save()
     await listing.populate('donor', DONOR_FIELDS)
     return res.json({ listing, claim })
@@ -333,6 +351,17 @@ router.delete('/:id', protect, role('donor', 'supermarket'), async (req, res) =>
   }
   if (listing.status !== 'available') {
     return res.status(400).json({ message: 'Only available listings can be cancelled' })
+  }
+
+  const claims = await Claim.find({ listing: listing._id })
+  if (claims.some((claim) => claim.status === 'pending')) {
+    return res.status(400).json({ message: 'Listings with pending reservations cannot be cancelled' })
+  }
+  if (listing.listingType === 'sale' && claims.length > 0) {
+    listing.remainingQuantity = 0
+    listing.status = 'cancelled'
+    await listing.save()
+    return res.json({ message: 'Listing cancelled', id: listing._id })
   }
 
   await Claim.deleteMany({ listing: listing._id })

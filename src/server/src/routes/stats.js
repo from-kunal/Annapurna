@@ -81,7 +81,14 @@ router.get('/', async (_req, res) => {
 
   const activity = []
   for (const listing of listingActivity) {
-    if (listing.status === 'expired') {
+    if (listing.status === 'cancelled') {
+      activity.push({
+        id: `act_cancel_${listing._id}`,
+        type: 'cancelled',
+        message: `${listing.donor?.orgName || listing.donor?.name || 'Donor'} cancelled remaining stock of ${listing.title}`,
+        at: listing.updatedAt,
+      })
+    } else if (listing.status === 'expired') {
       activity.push({
         id: `act_exp_${listing._id}`,
         type: 'expired',

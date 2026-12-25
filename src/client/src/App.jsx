@@ -12,6 +12,7 @@ import NotFound from './pages/NotFound'
 import Register from './pages/Register'
 import CustomerDashboard from './pages/CustomerDashboard'
 import SupermarketDashboard from './pages/SupermarketDashboard'
+import VerifyEmail from './pages/VerifyEmail'
 
 export default function App() {
   return (
@@ -21,6 +22,7 @@ export default function App() {
         <Route path="/leaderboard" element={<AdminDashboard />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
 
         {/* NGO only */}
         <Route element={<ProtectedRoute role="ngo" />}>
