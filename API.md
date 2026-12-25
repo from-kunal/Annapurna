@@ -334,7 +334,25 @@ Validation, in this order (return the first failure with 400):
 `donor` is taken from `req.user.id` — never from the body.
 `status` is forced to `available`. `unit` defaults to `meals`.
 
-Response: `201 ListingWithDonor`.
+Response: `201 ListingWithDonor`. Donation responses include a `notification`
+object:
+
+```json
+{
+  "status": "sent",
+  "recipientCount": 4,
+  "sentCount": 4
+}
+```
+
+Only email-verified users with role `ngo` and the exact same `city` as the
+listing are notified; the app has no distance data, so same-city is its
+definition of nearby. Sale listings do not send alerts. Recipients are BCC'd
+to protect their email addresses. Notification status is `sent`, `partial`,
+`failed`, or `no_recipients`; the mock uses `mocked` and never sends mail.
+`sentCount` is the number accepted by the SMTP provider, not a guarantee of
+inbox delivery. The listing is saved before email is attempted and remains
+successful (`201`) if notification delivery fails.
 
 Sale listings use `listingType: "sale"` (legacy aliases `mode` /
 `listingMode` are accepted). Sellers must have role `supermarket` and a

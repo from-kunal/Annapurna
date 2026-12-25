@@ -23,7 +23,43 @@ router.get('/', async (_req, res) => {
     { $set: { status: 'expired' } },
   )
 
-  const pickedUp = await Listing.find({ status: 'picked_up' })
+  const [
+    pickedUp,
+    completed,
+    activeListings,
+    totalDonors,
+    totalNGOs,
+    listingActivity,
+    claimActivity,
+  ] = await Promise.all([
+    Listing.find({ status: 'picked_up' })
+      .select('category quantity donor')
+      .lean(),
+    Claim.find({
+      status: 'completed',
+      pickedUpAt: { $ne: null },
+    })
+      .select('pickedUpAt listing')
+      .populate('listing', 'quantity')
+      .lean(),
+    Listing.countDocuments({
+      status: 'available',
+      pickupUntil: { $gte: new Date() },
+    }),
+    User.countDocuments({ role: 'donor' }),
+    User.countDocuments({ role: 'ngo' }),
+    Listing.find()
+      .select('status donor title quantity unit createdAt updatedAt')
+      .populate('donor', 'name orgName')
+      .sort({ updatedAt: -1 })
+      .lean(),
+    Claim.find()
+      .select('status pickedUpAt listing ngo createdAt updatedAt')
+      .populate('listing', 'title quantity unit')
+      .populate('ngo', 'orgName')
+      .sort({ updatedAt: -1 })
+      .lean(),
+  ])
   const mealsSaved = pickedUp.reduce((sum, listing) => sum + listing.quantity, 0)
 
   const categories = {}
@@ -41,12 +77,18 @@ router.get('/', async (_req, res) => {
   const topRows = Object.entries(donors)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5)
-  const topDonors = []
-  for (const [id, meals] of topRows) {
-    // Only public display fields — never email or phone.
-    const donor = await User.findById(id).select('name orgName city')
-    if (donor) topDonors.push({ _id: id, meals, donor })
-  }
+  const topDonorRecords = topRows.length
+    ? await User.find({ _id: { $in: topRows.map(([id]) => id) } })
+        .select('name orgName city')
+        .lean()
+    : []
+  const donorsById = new Map(
+    topDonorRecords.map((donor) => [donor._id.toString(), donor]),
+  )
+  const topDonors = topRows.flatMap(([id, meals]) => {
+    const donor = donorsById.get(id)
+    return donor ? [{ _id: id, meals, donor }] : []
+  })
 
   // Exactly 7 buckets, oldest -> newest, keyed by Asia/Kathmandu dates.
   const last7Days = []
@@ -54,30 +96,12 @@ router.get('/', async (_req, res) => {
     const date = new Date(Date.now() - i * 86_400_000)
     last7Days.push({ date: nepalDateKey(date), meals: 0 })
   }
-  const completed = await Claim.find({
-    status: 'completed',
-    pickedUpAt: { $ne: null },
-  }).populate('listing', 'title quantity unit')
   for (const claim of completed) {
     const bucket = last7Days.find((row) => row.date === nepalDateKey(claim.pickedUpAt))
     if (bucket) bucket.meals += claim.listing?.quantity || 0
   }
 
-  const activeListings = await Listing.countDocuments({
-    status: 'available',
-    pickupUntil: { $gte: new Date() },
-  })
   const pickupsCompleted = pickedUp.length
-  const totalDonors = await User.countDocuments({ role: 'donor' })
-  const totalNGOs = await User.countDocuments({ role: 'ngo' })
-
-  const listingActivity = await Listing.find()
-    .populate('donor', 'name orgName')
-    .sort({ updatedAt: -1 })
-  const claimActivity = await Claim.find()
-    .populate('listing', 'title quantity unit')
-    .populate('ngo', 'orgName')
-    .sort({ updatedAt: -1 })
 
   const activity = []
   for (const listing of listingActivity) {

@@ -117,6 +117,13 @@ Chart.js 4 · axios · MSW 2
 
 Backend: Node · Express · MongoDB · Mongoose · JWT · bcrypt · Nodemailer (Gmail SMTP)
 
+When a donor posts a food donation, the API emails email-verified NGOs in the
+same city. Their addresses are BCC'd; sale listings do not trigger alerts.
+“Nearby” currently means same city because the app does not collect location
+coordinates. Gmail SMTP uses `GMAIL_USER` and a Google-generated
+`GMAIL_APP_PASSWORD`; notification delivery status is returned with the
+created listing, and a mail failure does not undo the donation.
+
 ---
 
 ## Deployment readiness

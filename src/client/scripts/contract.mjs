@@ -133,7 +133,7 @@ export async function runContract(call, { suffix = '' } = {}) {
       quantity: 10,
       unit: 'meals',
       pickupAddress: 'Test Road, Dhangadhi',
-      city: 'Dhangadhi',
+      city: `Contract Test City${suffix}`,
       pickupFrom: inOneHour,
       pickupUntil: inTwoHours,
     },
@@ -145,6 +145,11 @@ export async function runContract(call, { suffix = '' } = {}) {
   check(
     created.data.donor?.orgName === 'Hotel Devotee',
     'created listing returns populated donor',
+  )
+  check(
+    created.data.notification?.status === (suffix ? 'no_recipients' : 'mocked') &&
+      created.data.notification.recipientCount === 0,
+    'synthetic-city donation does not notify Dhangadhi NGOs',
   )
   const salePayload = {
     title: 'Discounted sealed rice',
@@ -219,6 +224,10 @@ export async function runContract(call, { suffix = '' } = {}) {
     'verified supermarket can post an eligible discounted product',
   )
   check(
+    !('notification' in supermarketSale.data),
+    'sale listings do not send NGO email alerts',
+  )
+  check(
     (
       await call('POST', '/listings', {
         token: supermarket.data.token,
@@ -263,6 +272,31 @@ export async function runContract(call, { suffix = '' } = {}) {
   }
 
   if (!suffix) {
+    const notificationDonation = await call('POST', '/listings', {
+      token: donor.data.token,
+      body: {
+        title: 'Nearby email notification test',
+        category: 'cooked',
+        quantity: 3,
+        unit: 'meals',
+        pickupAddress: 'Test Road, Dhangadhi',
+        city: 'Dhangadhi',
+        pickupFrom: inOneHour,
+        pickupUntil: inTwoHours,
+      },
+    })
+    check(
+      notificationDonation.status === 201 &&
+        notificationDonation.data.notification?.status === 'mocked' &&
+        notificationDonation.data.notification.recipientCount === 3,
+      'donation mock reports email alerts for verified NGOs in the same city',
+    )
+    if (notificationDonation.status === 201) {
+      await call('DELETE', `/listings/${notificationDonation.data._id}`, {
+        token: donor.data.token,
+      })
+    }
+
     const multiSale = await call('POST', '/listings', {
       token: supermarket.data.token,
       body: {

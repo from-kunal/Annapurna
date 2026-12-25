@@ -98,12 +98,32 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
     }
 
     try {
-      await dispatch(createListing(payload)).unwrap()
-      toast(
-        form.mode === 'sale'
-          ? 'Discounted product posted for local shoppers.'
-          : 'Listing posted! It is live on the NGO feed 🟢',
-      )
+      const created = await dispatch(createListing(payload)).unwrap()
+      if (form.mode === 'sale') {
+        toast('Discounted product posted for local shoppers.')
+      } else {
+        const notification = created.notification
+        if (notification?.status === 'sent') {
+          toast(`Donation posted; email alert sent to ${notification.sentCount} nearby NGOs.`)
+        } else if (notification?.status === 'partial') {
+          toast(
+            `Donation posted; email alert reached ${notification.sentCount} of ${notification.recipientCount} nearby NGOs.`,
+            'error',
+          )
+        } else if (notification?.status === 'failed') {
+          toast('Donation posted, but NGO email alerts could not be sent. Check the mail setup.', 'error')
+        } else if (notification?.status === 'no_recipients') {
+          toast(`Donation posted, but no email-verified NGOs are listed in ${payload.city}.`, 'error')
+        } else if (notification?.status === 'mocked') {
+          toast(
+            notification.recipientCount
+              ? `Demo mode: ${notification.recipientCount} nearby NGOs would be emailed. No email was sent.`
+              : 'Demo mode: no email-verified NGOs are listed in this city.',
+          )
+        } else {
+          toast('Listing posted! It is live on the NGO feed 🟢')
+        }
+      }
       setForm((prev) => ({
         ...prev,
         title: '',
@@ -141,9 +161,9 @@ export default function AddFoodForm({ variant = 'full', onPosted, onChange }) {
       <p className={compact ? 'mb-4 text-xs text-muted' : 'mb-5 text-xs text-muted'}>
         {user?.role === 'supermarket'
           ? canSellProducts
-            ? 'Donate surplus products or offer eligible groceries at half-price or less.'
+            ? `Donate surplus products or offer eligible groceries at half-price or less.${form.mode === 'donation' ? ' Donations alert email-verified NGOs in this city.' : ''}`
             : 'You can donate surplus products now. Product sales require supermarket verification.'
-          : 'Goes live on the NGO feed instantly.'}
+          : 'Goes live on the NGO feed and emails email-verified NGOs in this city.'}
         {compact ? ` Posting from 📍 ${profileCity}.` : ''}
       </p>
 

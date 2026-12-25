@@ -8,13 +8,37 @@ const router = express.Router()
 // Builds both all-time rankings. Only `unit: 'meals'` counts as portions —
 // kilograms, packs, pieces and litres are never added together.
 async function getLeaderboard() {
-  const donors = await User.find({ role: 'donor' })
-  const records = []
-
-  for (const donor of donors) {
-    const posted = await Listing.find({ donor: donor._id, unit: 'meals' })
-    const rescued = posted.filter((listing) => listing.status === 'picked_up')
-    records.push({
+  const [donors, listingTotals] = await Promise.all([
+    User.find({ role: 'donor' }).select('name orgName city').lean(),
+    Listing.aggregate([
+      { $match: { unit: 'meals' } },
+      {
+        $group: {
+          _id: '$donor',
+          postedPortions: { $sum: '$quantity' },
+          postings: { $sum: 1 },
+          rescuedPortions: {
+            $sum: {
+              $cond: [{ $eq: ['$status', 'picked_up'] }, '$quantity', 0],
+            },
+          },
+          pickups: {
+            $sum: {
+              $cond: [{ $eq: ['$status', 'picked_up'] }, 1, 0],
+            },
+          },
+        },
+      },
+    ]),
+  ])
+  const totalsByDonor = new Map(
+    listingTotals
+      .filter((totals) => totals._id)
+      .map((totals) => [totals._id.toString(), totals]),
+  )
+  const records = donors.map((donor) => {
+    const totals = totalsByDonor.get(donor._id.toString())
+    return {
       donor: {
         _id: donor._id,
         name: donor.name,
@@ -22,15 +46,15 @@ async function getLeaderboard() {
         city: donor.city,
       },
       posted: {
-        portions: posted.reduce((sum, listing) => sum + listing.quantity, 0),
-        postings: posted.length,
+        portions: totals?.postedPortions || 0,
+        postings: totals?.postings || 0,
       },
       rescued: {
-        portions: rescued.reduce((sum, listing) => sum + listing.quantity, 0),
-        pickups: rescued.length,
+        portions: totals?.rescuedPortions || 0,
+        pickups: totals?.pickups || 0,
       },
-    })
-  }
+    }
+  })
 
   const rankBy = (metric) => {
     const ranked = records

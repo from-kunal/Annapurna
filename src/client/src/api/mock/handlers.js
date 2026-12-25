@@ -449,7 +449,20 @@ export const handlers = [
     db.listings.unshift(listing)
     save()
 
-    return json(populateDonor(listing), 201)
+    const response = populateDonor(listing)
+    if (mode === 'donation') {
+      response.notification = {
+        status: 'mocked',
+        recipientCount: db.users.filter(
+          (candidate) =>
+            candidate.role === 'ngo' &&
+            candidate.city === listing.city &&
+            candidate.emailVerified,
+        ).length,
+        sentCount: 0,
+      }
+    }
+    return json(response, 201)
   }),
 
   // ── GET /api/listings/mine ─────────────────────────────────────────────

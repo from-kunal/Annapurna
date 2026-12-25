@@ -4,6 +4,7 @@ import Listing from '../models/Listing.js'
 import Claim from '../models/Claim.js'
 import User from '../models/User.js'
 import { protect, role } from '../middleware/auth.js'
+import { sendDonationNotificationEmail } from '../services/email.js'
 
 const router = express.Router()
 const categories = ['cooked', 'raw', 'packaged', 'bakery', 'dairy']
@@ -174,7 +175,45 @@ router.post('/', protect, role('donor', 'supermarket'), async (req, res) => {
     listingType: 'donation',
   })
   await listing.populate('donor', DONOR_FIELDS)
-  return res.status(201).json(listing)
+  const notification = {
+    status: 'failed',
+    recipientCount: null,
+    sentCount: 0,
+  }
+  try {
+    const recipients = await User.find({
+      role: 'ngo',
+      city: listing.city,
+      emailVerified: true,
+    }).select('email').lean()
+    notification.recipientCount = recipients.length
+    if (recipients.length === 0) {
+      notification.status = 'no_recipients'
+    } else {
+      const delivery = await sendDonationNotificationEmail(
+        listing,
+        recipients.map((recipient) => recipient.email),
+      )
+      notification.sentCount = delivery.acceptedCount
+      notification.status = delivery.acceptedCount === recipients.length
+        ? 'sent'
+        : delivery.acceptedCount > 0
+          ? 'partial'
+          : 'failed'
+      if (delivery.rejectedCount > 0) {
+        console.error('Some donation notification emails were rejected', {
+          listingId: listing._id.toString(),
+          rejectedCount: delivery.rejectedCount,
+        })
+      }
+    }
+  } catch (error) {
+    console.error('Donation notification email failed', {
+      listingId: listing._id.toString(),
+      message: error.message,
+    })
+  }
+  return res.status(201).json({ ...listing.toObject(), notification })
 })
 
 // GET /api/listings/mine — donor only, each row with its claim attached.
@@ -182,18 +221,31 @@ router.get('/mine', protect, role('donor', 'supermarket'), async (req, res) => {
   await expireOldListings()
 
   const listings = await Listing.find({ donor: req.user.id }).sort({ createdAt: -1 })
-  const result = []
-  for (const listing of listings) {
-    const claims = await Claim.find({ listing: listing._id })
+  const claimsByListing = new Map()
+  if (listings.length > 0) {
+    const claims = await Claim.find({
+      listing: { $in: listings.map((listing) => listing._id) },
+    })
       .populate('ngo', DONOR_FIELDS)
       .populate('customer', DONOR_FIELDS)
       .sort({ createdAt: -1 })
-    result.push({
+      .lean()
+    for (const claim of claims) {
+      const listingId = claim.listing.toString()
+      const listingClaims = claimsByListing.get(listingId) || []
+      listingClaims.push(claim)
+      claimsByListing.set(listingId, listingClaims)
+    }
+  }
+
+  const result = listings.map((listing) => {
+    const claims = claimsByListing.get(listing._id.toString()) || []
+    return {
       ...listing.toObject(),
       claim: claims[0] || null,
       claims,
-    })
-  }
+    }
+  })
   return res.json(result)
 })
 
