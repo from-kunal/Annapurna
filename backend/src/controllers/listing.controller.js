@@ -13,6 +13,23 @@ const getListingVisibilityCutoff = () => {
   return cutoff;
 };
 
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const getSearchFilter = (search) => {
+  const term = typeof search === 'string' ? search.trim() : '';
+  if (!term) return {};
+  const regex = new RegExp(escapeRegex(term), 'i');
+  return {
+    $or: [
+      { name: regex },
+      { category: regex },
+      { description: regex },
+      { shopName: regex },
+      { sellerAddress: regex }
+    ]
+  };
+};
+
 const toTwoMonthsMinimum = () => {
   const date = new Date();
   date.setMonth(date.getMonth() + 2);
@@ -159,7 +176,8 @@ export async function getSales(req, res) {
   const listings = await FoodListing.find({
     listingType: 'sale',
     status: 'available',
-    expiryDate: { $gte: getListingVisibilityCutoff() }
+    expiryDate: { $gte: getListingVisibilityCutoff() },
+    ...getSearchFilter(req.query.search)
   }).sort({ createdAt: -1 });
   res.json({ listings });
 }
@@ -171,7 +189,8 @@ export async function getDonations(req, res) {
   const listings = await FoodListing.find({
     listingType: 'donation',
     status: 'available',
-    expiryDate: { $gte: getListingVisibilityCutoff() }
+    expiryDate: { $gte: getListingVisibilityCutoff() },
+    ...getSearchFilter(req.query.search)
   }).sort({ createdAt: -1 });
   res.json({ listings });
 }
@@ -191,7 +210,8 @@ export async function getClaimedDonations(req, res) {
     listingType: 'donation',
     status: 'claimed',
     claimedBy: { $in: organizationMembers.map((member) => member._id) },
-    expiryDate: { $gte: getListingVisibilityCutoff() }
+    expiryDate: { $gte: getListingVisibilityCutoff() },
+    ...getSearchFilter(req.query.search)
   }).sort({ claimedAt: -1 });
   res.json({ listings });
 }
@@ -223,7 +243,8 @@ export async function getMyListings(req, res) {
   if (!sellerRoles.includes(req.user.role)) return res.status(403).json({ message: 'Food seller account required' });
   const listings = await FoodListing.find({
     seller: req.user._id,
-    expiryDate: { $gte: getListingVisibilityCutoff() }
+    expiryDate: { $gte: getListingVisibilityCutoff() },
+    ...getSearchFilter(req.query.search)
   })
     .populate('claimedBy', 'name role phone organizationName address')
     .sort({ createdAt: -1 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
@@ -11,10 +11,10 @@ export default function DashboardPage() {
   const { user } = useSelector((state) => state.auth);
   const [listings, setListings] = useState([]);
   const [claimedListings, setClaimedListings] = useState([]);
+  const [search, setSearch] = useState('');
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(null);
-  const [searchTerm, setSearchTerm] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
     name: '',
@@ -34,23 +34,16 @@ export default function DashboardPage() {
   const isEventDonor = eventDonorRoles.includes(user?.role);
   const isSeller = isRetailSeller || isEventDonor;
   const isNgo = user?.role === 'ngo';
-  const canSearchListings = isNgo || user?.role === 'customer';
-  const normalizedSearch = searchTerm.trim().toLowerCase();
-  const visibleListings = canSearchListings && normalizedSearch
-    ? listings.filter((listing) =>
-        [
-          listing.name,
-          listing.category,
-          listing.shopName,
-          listing.description,
-          listing.storageNotes,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(normalizedSearch),
-      )
-    : listings;
+
+  const trimmedSearch = search.trim().toLowerCase();
+  const visibleListings = useMemo(() => {
+    if (!trimmedSearch) return listings;
+    return listings.filter((listing) => (
+      [listing.name, listing.category, listing.description, listing.shopName, listing.sellerAddress]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(trimmedSearch))
+    ));
+  }, [listings, trimmedSearch]);
 
   const loadListings = async () => {
     setStatus('loading');
@@ -252,28 +245,35 @@ export default function DashboardPage() {
         <div className="marketplace-heading">
           <div>
             <span className="eyebrow">{isSeller ? 'Your inventory' : isNgo ? 'Available donations' : 'Available near-expiry offers'}</span>
-            <h2>{isSeller ? 'Your listings' : `${visibleListings.length} food ${visibleListings.length === 1 ? 'listing' : 'listings'} found`}</h2>
+            <h2>
+              {isSeller
+                ? 'Your listings'
+                : trimmedSearch
+                  ? `${visibleListings.length} of ${listings.length} food ${listings.length === 1 ? 'listing' : 'listings'} found`
+                  : `${listings.length} food ${listings.length === 1 ? 'listing' : 'listings'} found`}
+            </h2>
           </div>
-          <div className="marketplace-controls">
-            {canSearchListings && (
-              <input
-                className="listing-search"
-                type="search"
-                aria-label={isNgo ? 'Search donations' : 'Search food offers'}
-                placeholder={isNgo ? 'Search donations' : 'Search food offers'}
-                value={searchTerm}
-                onChange={(event) => setSearchTerm(event.target.value)}
-              />
-            )}
-            {!isSeller && <button className="icon-button" onClick={loadListings} aria-label="Refresh listings">↻</button>}
-          </div>
+          {!isSeller && <button className="icon-button" onClick={loadListings} aria-label="Refresh listings">↻</button>}
+        </div>
+        <div className="search-bar" role="search">
+          <span className="search-icon" aria-hidden="true">⌕</span>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isSeller ? 'Search your listings by food, category, or shop...' : 'Search by food, category, shop, or address...'}
+            aria-label="Search listings"
+          />
+          {search && (
+            <button type="button" className="search-clear" onClick={() => setSearch('')} aria-label="Clear search">×</button>
+          )}
         </div>
         {status === 'loading' ? (
           <p className="empty-state">Loading listings...</p>
         ) : listings.length === 0 ? (
           <p className="empty-state">{isSeller ? 'No listings yet. Add the first one above.' : 'No available listings right now.'}</p>
         ) : visibleListings.length === 0 ? (
-          <p className="empty-state">No listings match “{searchTerm.trim()}”. Try another search.</p>
+          <p className="empty-state">No listings match “{search.trim()}”. Try a different search or clear it.</p>
         ) : (
           <div className="food-grid">
             {visibleListings.map((listing) => (
