@@ -5,6 +5,13 @@ import { sendDonationNotification } from '../utils/email.js';
 const retailSellerRoles = ['shopkeeper', 'grocery_store'];
 const eventDonorRoles = ['hotel', 'restaurant', 'party_venue'];
 const sellerRoles = [...retailSellerRoles, ...eventDonorRoles];
+const LISTING_VISIBILITY_DAYS = 15;
+
+const getListingVisibilityCutoff = () => {
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - LISTING_VISIBILITY_DAYS);
+  return cutoff;
+};
 
 const toTwoMonthsMinimum = () => {
   const date = new Date();
@@ -152,7 +159,7 @@ export async function getSales(req, res) {
   const listings = await FoodListing.find({
     listingType: 'sale',
     status: 'available',
-    expiryDate: { $gte: new Date() }
+    expiryDate: { $gte: getListingVisibilityCutoff() }
   }).sort({ createdAt: -1 });
   res.json({ listings });
 }
@@ -161,11 +168,10 @@ export async function getDonations(req, res) {
   if (req.user.role !== 'ngo') {
     return res.status(403).json({ message: 'Donation listings are only visible to NGOs' });
   }
-  const now = new Date();
   const listings = await FoodListing.find({
     listingType: 'donation',
     status: 'available',
-    expiryDate: { $gte: now }
+    expiryDate: { $gte: getListingVisibilityCutoff() }
   }).sort({ createdAt: -1 });
   res.json({ listings });
 }
@@ -184,7 +190,8 @@ export async function getClaimedDonations(req, res) {
   const listings = await FoodListing.find({
     listingType: 'donation',
     status: 'claimed',
-    claimedBy: { $in: organizationMembers.map((member) => member._id) }
+    claimedBy: { $in: organizationMembers.map((member) => member._id) },
+    expiryDate: { $gte: getListingVisibilityCutoff() }
   }).sort({ claimedAt: -1 });
   res.json({ listings });
 }
@@ -214,7 +221,10 @@ export async function claimDonation(req, res) {
 
 export async function getMyListings(req, res) {
   if (!sellerRoles.includes(req.user.role)) return res.status(403).json({ message: 'Food seller account required' });
-  const listings = await FoodListing.find({ seller: req.user._id })
+  const listings = await FoodListing.find({
+    seller: req.user._id,
+    expiryDate: { $gte: getListingVisibilityCutoff() }
+  })
     .populate('claimedBy', 'name role phone organizationName address')
     .sort({ createdAt: -1 });
   res.json({ listings });
