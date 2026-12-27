@@ -175,6 +175,13 @@ a { color: inherit; text-decoration: none; }
   display: flex; justify-content: space-between; align-items: end; margin-bottom: 22px;
 }
 .marketplace-heading .eyebrow { margin-bottom: 8px; }
+.marketplace-controls { display: flex; align-items: center; gap: 12px; }
+.listing-search {
+  width: min(280px, 34vw); min-height: 44px; border: 1px solid var(--line);
+  border-radius: 5px; background: var(--paper); color: var(--green-dark);
+  padding: 0 14px; outline: none;
+}
+.listing-search:focus { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 10%, transparent); }
 .food-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
 .food-card {
   min-height: 290px; border: 1px solid var(--line); border-radius: 10px;
@@ -266,5 +273,7 @@ a { color: inherit; text-decoration: none; }
   .listing-form-grid, .food-grid { grid-template-columns: 1fr; }
   .listing-form-grid .full-field { grid-column: auto; }
   .listing-form { padding: 22px 18px; }
-  .marketplace-heading { align-items: center; }
+  .marketplace-heading { align-items: center; flex-wrap: wrap; }
+  .marketplace-controls { width: 100%; }
+  .listing-search { width: auto; flex: 1; }
 }

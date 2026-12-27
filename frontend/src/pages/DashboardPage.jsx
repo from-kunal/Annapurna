@@ -14,6 +14,7 @@ export default function DashboardPage() {
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
     name: '',
@@ -33,6 +34,23 @@ export default function DashboardPage() {
   const isEventDonor = eventDonorRoles.includes(user?.role);
   const isSeller = isRetailSeller || isEventDonor;
   const isNgo = user?.role === 'ngo';
+  const canSearchListings = isNgo || user?.role === 'customer';
+  const normalizedSearch = searchTerm.trim().toLowerCase();
+  const visibleListings = canSearchListings && normalizedSearch
+    ? listings.filter((listing) =>
+        [
+          listing.name,
+          listing.category,
+          listing.shopName,
+          listing.description,
+          listing.storageNotes,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(normalizedSearch),
+      )
+    : listings;
 
   const loadListings = async () => {
     setStatus('loading');
@@ -234,17 +252,31 @@ export default function DashboardPage() {
         <div className="marketplace-heading">
           <div>
             <span className="eyebrow">{isSeller ? 'Your inventory' : isNgo ? 'Available donations' : 'Available near-expiry offers'}</span>
-            <h2>{isSeller ? 'Your listings' : `${listings.length} food ${listings.length === 1 ? 'listing' : 'listings'} found`}</h2>
+            <h2>{isSeller ? 'Your listings' : `${visibleListings.length} food ${visibleListings.length === 1 ? 'listing' : 'listings'} found`}</h2>
           </div>
-          {!isSeller && <button className="icon-button" onClick={loadListings} aria-label="Refresh listings">↻</button>}
+          <div className="marketplace-controls">
+            {canSearchListings && (
+              <input
+                className="listing-search"
+                type="search"
+                aria-label={isNgo ? 'Search donations' : 'Search food offers'}
+                placeholder={isNgo ? 'Search donations' : 'Search food offers'}
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+              />
+            )}
+            {!isSeller && <button className="icon-button" onClick={loadListings} aria-label="Refresh listings">↻</button>}
+          </div>
         </div>
         {status === 'loading' ? (
           <p className="empty-state">Loading listings...</p>
         ) : listings.length === 0 ? (
           <p className="empty-state">{isSeller ? 'No listings yet. Add the first one above.' : 'No available listings right now.'}</p>
+        ) : visibleListings.length === 0 ? (
+          <p className="empty-state">No listings match “{searchTerm.trim()}”. Try another search.</p>
         ) : (
           <div className="food-grid">
-            {listings.map((listing) => (
+            {visibleListings.map((listing) => (
               <article className="food-card" key={listing._id}>
                 <div className="food-card-top">
                   <span className={`listing-tag ${listing.listingType}`}>{listing.status === 'claimed' ? 'Claimed by NGO' : listing.listingType === 'donation' ? 'Free donation' : '50% off'}</span>
