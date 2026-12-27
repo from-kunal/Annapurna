@@ -175,13 +175,23 @@ a { color: inherit; text-decoration: none; }
   display: flex; justify-content: space-between; align-items: end; margin-bottom: 22px;
 }
 .marketplace-heading .eyebrow { margin-bottom: 8px; }
-.marketplace-controls { display: flex; align-items: center; gap: 12px; }
-.listing-search {
-  width: min(280px, 34vw); min-height: 44px; border: 1px solid var(--line);
-  border-radius: 5px; background: var(--paper); color: var(--green-dark);
-  padding: 0 14px; outline: none;
+.search-bar {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 22px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--paper);
+  padding: 0 14px; min-height: 50px;
 }
-.listing-search:focus { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 10%, transparent); }
+.search-bar:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 10%, transparent); }
+.search-icon { color: color-mix(in srgb, var(--green-dark) 55%, transparent); font-size: 22px; line-height: 1; }
+.search-bar input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  color: var(--green-dark); height: 48px; font: inherit; font-size: 14px;
+}
+.search-bar input::placeholder { color: color-mix(in srgb, var(--green-dark) 50%, transparent); }
+.search-clear {
+  border: 0; background: transparent; color: var(--green-dark); cursor: pointer;
+  width: 30px; height: 30px; border-radius: 50%; font-size: 20px; line-height: 1;
+}
+.search-clear:hover { background: color-mix(in srgb, var(--green) 10%, transparent); }
 .food-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
 .food-card {
   min-height: 290px; border: 1px solid var(--line); border-radius: 10px;
@@ -274,6 +284,4 @@ a { color: inherit; text-decoration: none; }
   .listing-form-grid .full-field { grid-column: auto; }
   .listing-form { padding: 22px 18px; }
   .marketplace-heading { align-items: center; flex-wrap: wrap; }
-  .marketplace-controls { width: 100%; }
-  .listing-search { width: auto; flex: 1; }
 }
