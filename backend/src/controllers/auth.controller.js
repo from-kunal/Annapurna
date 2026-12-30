@@ -15,12 +15,10 @@ async function createVerificationCode(user) {
   user.verificationCodeHash = await bcrypt.hash(code, 10);
   user.verificationCodeExpires = new Date(Date.now() + 10 * 60 * 1000);
   await user.save({ validateBeforeSave: false });
-  try {
-    await sendVerificationEmail(user.email, user.name, code);
-  } catch (error) {
-    error.emailDeliveryFailed = true;
-    throw error;
-  }
+  // Respond without blocking on email: account+code are already saved.
+  // Failures are logged; the user can retry via the resend-code flow.
+  sendVerificationEmail(user.email, user.name, code).catch((error) =>
+    console.error(`Verification email delivery failed for ${user.email}:`, error));
 }
 
 async function createPasswordResetCode(user) {
